@@ -21,7 +21,7 @@ export const wrap = (a: number) => { a %= Math.PI * 2; return a > Math.PI ? a - 
 
 export class Field {
   half: number; trails = new Map<number, Trail>(); /** riders who pass through each other's glass: owner to side */ friends: Map<number, number> | null = null;
-  private n: number; private o: number; private grid: Seg[][];
+  private n: number; private o: number; private grid: Seg[][]; private near: Seg[] = [];
   constructor(public arena: Arena) { this.half = arena.half; this.o = arena.half + CELL; this.n = Math.ceil((this.o * 2) / CELL); this.grid = Array.from({ length: this.n * this.n }, () => []); }
 
   /* ---------- laying glass ---------- */
@@ -44,7 +44,8 @@ export class Field {
   }
   /** Glass up to here is gone. The grid is only cleaned now and then, because open() already ignores it. */
   melt(t: Trail, to: number) { if (to <= t.gone) return; const before = Math.floor(t.gone / 40); t.gone = to; if (Math.floor(to / 40) !== before) this.sweepOut((s) => s.id === t.id && s.a1 <= to); }
-  private box(x0: number, x1: number, z0: number, z1: number) { const f = (v: number) => Math.max(0, Math.min(this.n - 1, Math.floor((v + this.o) / CELL))); return [f(x0), f(x1), f(z0), f(z1)] as const; }
+  private cell(v: number) { return Math.max(0, Math.min(this.n - 1, Math.floor((v + this.o) / CELL))); }
+  private box(x0: number, x1: number, z0: number, z1: number) { return [this.cell(x0), this.cell(x1), this.cell(z0), this.cell(z1)] as const; }
   /** Every standing stretch, laid or live. */
   *all(): Generator<Seg> { for (const t of this.trails.values()) { for (let i = 1; i < t.pts.length; i++) if (t.pts[i][3] > t.gone) yield seg(t, t.pts[i - 1], t.pts[i]); let q = t.pts[t.pts.length - 1]; for (const p of t.tail) { if (p[3] > t.gone) yield seg(t, q, p); q = p; } } }
 
@@ -53,17 +54,19 @@ export class Field {
   /** First thing touched between two points. id and along are the trail the rider is laying: the last few meters of it can't be hit. ghost: glass doesn't count. */
   sweep(id: number, along: number, x0: number, z0: number, x1: number, z1: number, pad = GIRTH, owner = this.trails.get(id)?.owner ?? -1, ghost = false): Hit | null {
     const dx = x1 - x0, dz = z1 - z0, len = Math.hypot(dx, dz); if (len < 1e-9) return null;
+    const X0 = Math.min(x0, x1) - pad, X1 = Math.max(x0, x1) + pad, Z0 = Math.min(z0, z1) - pad, Z1 = Math.max(z0, z1) + pad;
     let best = 2, by = -1, trail = -1, cause: Cause = "wall", at = 0, square = 1;
-    const test = (s: Seg) => {
-      if ((s.id === id && s.a1 > along - 3) || this.pals(owner, s.owner)) return;
-      const f = touch(x0, z0, dx, dz, s, pad); if (f >= best) return;
-      const a = s.a0 + (s.a1 - s.a0) * TOUCH.u; if (this.open(s.id, a)) return;
-      const sx = s.x1 - s.x0, sz = s.z1 - s.z0, sl = Math.hypot(sx, sz) || 1; best = f; by = s.owner; trail = s.id; cause = s.owner === owner ? "own" : "wall"; at = a; square = Math.abs(dx * sz - dz * sx) / (len * sl);
-    };
-    const [i0, i1, j0, j1] = this.box(Math.min(x0, x1) - pad, Math.max(x0, x1) + pad, Math.min(z0, z1) - pad, Math.max(z0, z1) + pad);
     if (!ghost) {
-      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) for (const s of this.grid[j * this.n + i]) test(s);
-      for (const t of this.trails.values()) { let q = t.pts[t.pts.length - 1]; for (const p of t.tail) { if (p[3] - q[3] > 1e-6) test(seg(t, q, p)); q = p; } }
+      // This runs a few thousand times a second on a very small server, so it keeps to plain loops.
+      const i0 = this.cell(X0), i1 = this.cell(X1), j0 = this.cell(Z0), j1 = this.cell(Z1), W = this.near; W.length = 0;
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const g = this.grid[j * this.n + i]; for (let k = 0; k < g.length; k++) { const s = g[k]; if (apart(s.x0, s.x1, X0, X1) || apart(s.z0, s.z1, Z0, Z1)) continue; W.push(s); } }
+      for (const t of this.trails.values()) { let q = t.pts[t.pts.length - 1]; for (let k = 0; k < t.tail.length; k++) { const p = t.tail[k]; if (p[3] - q[3] > 1e-6 && !apart(q[0], p[0], X0, X1) && !apart(q[1], p[1], Z0, Z1)) W.push(seg(t, q, p)); q = p; } }
+      for (let k = 0; k < W.length; k++) {
+        const s = W[k]; if ((s.id === id && s.a1 > along - 3) || (this.friends && this.pals(owner, s.owner))) continue;
+        const f = touch(x0, z0, dx, dz, s, pad); if (f >= best) continue;
+        const a = s.a0 + (s.a1 - s.a0) * TOUCH.u; if (this.open(s.id, a)) continue;
+        const sx = s.x1 - s.x0, sz = s.z1 - s.z0, sl = Math.hypot(sx, sz) || 1; best = f; by = s.owner; trail = s.id; cause = s.owner === owner ? "own" : "wall"; at = a; square = Math.abs(dx * sz - dz * sx) / (len * sl);
+      }
     }
     const e0 = this.edge(x0, z0) - pad, e1 = this.edge(x1, z1) - pad;
     if (e1 <= 0) { const f = e0 <= 0 ? 0 : e0 / (e0 - e1); if (f < best) { best = f; by = -1; cause = "edge"; } }
@@ -114,11 +117,17 @@ const TOUCH = { u: 0 };
 function touch(x: number, z: number, dx: number, dz: number, s: Seg, pad: number) {
   const sx = s.x1 - s.x0, sz = s.z1 - s.z0, qx = s.x0 - x, qz = s.z0 - z, den = dx * sz - dz * sx;
   if (Math.abs(den) > 1e-9) { const f = (qx * sz - qz * sx) / den, u = (qx * dz - qz * dx) / den; if (f >= 0 && f <= 1 && u >= 0 && u <= 1) { TOUCH.u = u; return f; } }
-  const l2 = sx * sx + sz * sz, gap = (px: number, pz: number) => { const u = l2 > 1e-12 ? Math.max(0, Math.min(1, ((px - s.x0) * sx + (pz - s.z0) * sz) / l2)) : 0; TOUCH.u = u; return Math.hypot(px - s.x0 - sx * u, pz - s.z0 - sz * u); };
-  const d0 = gap(x, z), d1 = gap(x + dx, z + dz); if (d1 >= pad || d1 >= d0 - 1e-6) return 2; return d0 <= pad ? 0 : (d0 - pad) / (d0 - d1);
+  const l2 = sx * sx + sz * sz, d0 = off(x, z, s, sx, sz, l2), d1 = off(x + dx, z + dz, s, sx, sz, l2); if (d1 >= pad || d1 >= d0 - 1e-6) return 2; return d0 <= pad ? 0 : (d0 - pad) / (d0 - d1);
 }
+/** Meters from a point to a stretch of wall. */
+function off(px: number, pz: number, s: Seg, sx: number, sz: number, l2: number) { const u = l2 > 1e-12 ? Math.max(0, Math.min(1, ((px - s.x0) * sx + (pz - s.z0) * sz) / l2)) : 0; TOUCH.u = u; return Math.hypot(px - s.x0 - sx * u, pz - s.z0 - sz * u); }
+/** Two spans on a line that don't touch. */
+function apart(a: number, b: number, lo: number, hi: number) { return (a < lo && b < lo) || (a > hi && b > hi); }
 function slab(x: number, z: number, dx: number, dz: number, cx: number, cz: number, hw: number, hd: number) {
-  let t0 = 0, t1 = 1; for (const [o, d, c, h] of [[x, dx, cx, hw], [z, dz, cz, hd]]) { if (Math.abs(d) < 1e-9) { if (Math.abs(o - c) >= h) return 2; continue; } const a = (c - h - o) / d, b = (c + h - o) / d; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b)); if (t0 > t1) return 2; } return t0;
+  let t0 = 0, t1 = 1;
+  if (Math.abs(dx) < 1e-9) { if (Math.abs(x - cx) >= hw) return 2; } else { const a = (cx - hw - x) / dx, b = (cx + hw - x) / dx; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b)); if (t0 > t1) return 2; }
+  if (Math.abs(dz) < 1e-9) { if (Math.abs(z - cz) >= hd) return 2; } else { const a = (cz - hd - z) / dz, b = (cz + hd - z) / dz; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b)); if (t0 > t1) return 2; }
+  return t0;
 }
 /** A point on the curve between two trail points, and its heading. */
 export function between(p: Pt, q: Pt, u: number): Pt {

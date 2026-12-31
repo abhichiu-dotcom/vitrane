@@ -150,7 +150,7 @@ export class Sim {
       if (bad) continue; const gap = f.gap(x, z, 24); if (gap < SAFE.glass[loose]) continue;
       let best: Spawn | null = null, run = 0; for (let k = 0; k < 8; k++) { const yaw = round((k / 8) * Math.PI * 2 - Math.PI + Math.atan2(-x, -z), 1e4), hard = f.look(-1, 0, x, z, yaw, 130, 1.2, true); if (hard < SAFE.run[loose]) continue; const soft = f.look(-1, 0, x, z, yaw, 130, 1.2), v = Math.min(soft, 130) + hard * 0.25; if (v > run) { run = v; best = { x: round(x), z: round(z), yaw }; } }
       if (best) good.push({ ...best, score: Math.min(near, 95) + gap * 1.6 + run * 0.35 + mates * 18 });
-      if (good.length >= 14) break;
+      if (good.length >= 7) break;
     }
     if (!good.length) return null; good.sort((a, b) => b.score - a.score); const { x, z, yaw } = good[Math.floor(Math.random() * Math.min(3, good.length))]; return { x, z, yaw }; // not always the very best one, so nobody can lie in wait there
   }
