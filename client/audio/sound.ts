@@ -7,8 +7,8 @@ import { PAD, Score } from "./score.ts";
 type Vol = { master: number; music: number; effects: number; ambience: number };
 type Loop = { src: AudioBufferSourceNode; g: GainNode };
 const base = (import.meta as unknown as { env: { BASE_URL: string } }).env.BASE_URL + "audio/";
-/** Browsers keep these files for a day. Raise this when any of them changes. */ const VER = "?v=3";
-const first = ["tap", "over", "open", "close", "pick", "tick", "go", "amb_saltmirror"], rest = ["eng_low", "eng_mid", "eng_high", "core", "surge", "lean", "hum", "turbine", "roar", "wind", "sing", "crash0", "crash1", "crash2", "pierce0", "pierce1", "turn0", "turn1", "turn2", "ignite", "arm", "ready", "empty", "kill", "point", "award1", "award2", "award3", "reborn", "unguard", "round", "level", "pass", "amb_colonnade", "amb_undertow"];
+/** Browsers keep these files for a day. Raise this when any of them changes. */ const VER = "?v=4";
+const first = ["tap", "over", "open", "close", "pick", "tick", "go", "enter", "amb_saltmirror"], rest = ["eng_low", "eng_mid", "eng_high", "core", "surge", "lean", "hum", "turbine", "roar", "wind", "sing", "crash0", "crash1", "crash2", "pierce0", "pierce1", "turn0", "turn1", "turn2", "ignite", "arm", "ready", "empty", "kill", "point", "award1", "award2", "award3", "reborn", "unguard", "round", "join", "found", "invite", "feat1", "feat2", "feat3", "level", "pass", "amb_colonnade", "amb_undertow"];
 const RIDE = ["eng_low", "eng_mid", "eng_high", "core", "surge", "lean", "turbine", "roar", "wind", "sing"];
 
 class Sound {
@@ -54,6 +54,7 @@ class Sound {
   award(big: number, at = 0.12) { this.one(`award${big}`, 0.5 + big * 0.12, { at }); } reborn(k: number, pan = 0) { this.one("reborn", 0.75 * k, { pan }); } unguard() { this.one("unguard", 0.55); } round() { this.one("round", 0.8); }
   /** A close crash pushes the music back for a moment. */
   private dip(k: number) { if (!this.ac || k < 0.25) return; const t = this.ac.currentTime, g = this.duck.gain; g.cancelScheduledValues(t); g.setTargetAtTime(1 - 0.75 * k, t, 0.02); g.setTargetAtTime(1, t + 0.35, 0.7); if (k > 0.95) { const f = this.dull.frequency; f.cancelScheduledValues(t); f.setTargetAtTime(900, t + 0.05, 0.05); f.setTargetAtTime(20000, t + 1.1, 0.55); } }
+  /** From the title into the menus. */ enter() { this.one("enter", 0.9); if (!this.buf.has("enter")) setTimeout(() => this.one("enter", 0.9), 350); } join() { this.one("join", 0.6); } found() { this.one("found", 0.7); } invite() { this.one("invite", 0.75); } feat(big: number) { this.one(`feat${big}`, 0.65 + big * 0.08); }
   level() { this.one("level", 0.7); }
 
   /* ---------- your bike ---------- */
