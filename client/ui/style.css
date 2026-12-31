@@ -86,3 +86,5 @@ input:not([type]), .name input { background: rgba(9, 12, 16, .4); border: 0; bor
 
 @media (max-height: 520px) { .map { top: 122px !important; bottom: auto !important; right: auto !important; left: 16px; width: 96px; height: 96px; } .board2 :is(.hd, .rw) { grid-template-columns: minmax(0, 1fr) 70px 80px 58px 52px; } .board2 { width: min(620px, 72vw); top: 72px; font-size: 13px; } .board2 .rw { height: 24px; margin-bottom: 1px; } .board2 .rw > b { font-size: 15px; } .board2 .hd { padding: 3px 14px; font-size: 11.5px; } .grp { margin-bottom: 4px; } .grp h4 { font-size: 14px; padding-bottom: 1px; margin-bottom: 1px; } .stand { top: 104px; width: 176px; right: 14px; } .fin .rw, .fin .one { height: 26px; } .back2 { top: 46%; } .back2 svg { width: 104px; } .back2 > b { font-size: 50px; } .hud:has(.board2) > :is(.dash, .feed, .map) { opacity: 0; } .hud:has(.board2) .touch > :not(.t-board) { opacity: 0; } }
 @media (pointer: coarse) { .hud:has(.board2) > :is(.dash, .feed, .map) { opacity: 0; } .hud:has(.board2) .touch > :not(.t-board) { opacity: 0; } }
+
+.veil > .go { justify-self: center; margin-top: 26px; } .veil:has(> .go) { background: rgba(6, 8, 11, .88); }

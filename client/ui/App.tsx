@@ -27,6 +27,7 @@ export function App() {
         </div>
       )}
       {!s.playing && s.screen !== "room" && <Chip />}
+      {s.conn === "moved" && !s.playing && <div className="veil"><p className="big">Vitrane is open in another tab</p><p>You can only ride in one tab at a time.</p><button className="go" onClick={() => game.connect()}>Play here instead</button></div>}
       {s.playing && s.conn === "down" && !game.isLocal && <div className="veil"><p className="big">Reconnecting</p><p>Your seat is held for 25 seconds.</p></div>}
       {s.notice && <div className="toast" role="status">{s.notice}</div>}
     </div>
