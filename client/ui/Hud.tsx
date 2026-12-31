@@ -63,6 +63,7 @@ export function Hud() {
     <div className={`hud ${s.results ? "done" : ""} ${s.round ? "resting" : ""}`} key={w.round}>
       <Top time={time} left={left} />
       <div className="warn" ref={warn} role="status" />
+      {s.weak && live && <p className="weak" role="status">Weak connection</p>}
       {live && !s.board && <Standings />}
       {(s.board || s.round) && !s.results && <Board />}
       <ul className="feed">{s.feed.map((f) => <li key={f.key} className={f.text?.you || f.other?.you ? "mine" : ""}><b style={{ color: f.text?.hex }}>{f.text?.you ? "You" : f.text?.name}</b> {f.verb}{f.other && <> <b style={{ color: f.other.hex }}>{f.other.you ? "you" : f.other.name}</b></>}</li>)}</ul>
@@ -179,6 +180,8 @@ function Between() {
 
 /* ---------- after a match ---------- */
 
+/** Ready for Enter, without scrolling the winner out of sight on a low screen. */
+const focusOnce = (b: HTMLButtonElement | null) => { if (b && !touch) b.focus({ preventScroll: true }); };
 function Results() {
   const s = useGame(), r = s.results!, room = s.room!, me = r.placings.find((p) => p.id === room.you), R = rulesOf(r.mode), e = s.earned, [pick, setPick] = useState(false); useTick(250);
   const win = r.placings.find((p) => p.won), side = R.sides && r.winner >= 0, title = !win ? "A dead heat" : side ? `${teamNames[r.winner]} wins` : me?.won ? "Victory" : `${win.name} wins`, hex = side ? teamColors[r.winner] : win ? hexOf(win.id) : "#fff";
@@ -197,7 +200,7 @@ function Results() {
       <Earnings />
       {e && <div className="xp"><div className="lvl"><b>Level {e.after}{e.after > e.before ? ", up from " + e.before : ""}</b><em>+<Count v={e.total} /> XP</em><span className="bar"><i style={{ width: `${((e.xp - a) / (b - a)) * 100}%` }} /></span></div><ul>{e.parts.map((p) => <li key={p.label}>{p.label}<b>+{p.xp}</b></li>)}{e.rating && <li className="lp">Rating<b>{e.rating.rated < 5 ? `${5 - e.rating.rated} to go` : <>{e.rating.after} ({e.rating.after >= e.rating.before ? "+" : ""}{e.rating.after - e.rating.before})</>}</b></li>}{e.points !== null && <li className="lp">Leaderboard points<b>{e.points}</b></li>}{e.bests.map((x) => <li key={x} className="lp">{x} so far</li>)}</ul></div>}
       {game.isLocal && s.conn === "on" && <p className="note">Practice doesn't earn XP while you're online.</p>}
-      <div className="row"><button className="go" autoFocus={!touch} onClick={() => game.rematch(!mine?.ready)}>{game.isLocal || !mine?.ready ? "Play again" : "Waiting for the others"}</button>{canMode && <button className="soft" aria-expanded={pick} onClick={() => { sound.tap(); setPick(!pick); }}>Change mode</button>}{(room.kind !== "private" || host) && <button className="soft" onClick={() => game.toLobby()}>{room.kind === "private" ? "Return to lobby" : room.kind === "practice" ? "Practice setup" : "Return to lobby"}</button>}<button className="soft" onClick={() => game.quit()}>Leave</button></div>
+      <div className="row acts"><button className="go" ref={focusOnce} onClick={() => game.rematch(!mine?.ready)}>{game.isLocal || !mine?.ready ? "Play again" : "Waiting for the others"}</button>{canMode && <button className="soft" aria-expanded={pick} onClick={() => { sound.tap(); setPick(!pick); }}>Change mode</button>}{(room.kind !== "private" || host) && <button className="soft" onClick={() => game.toLobby()}>{room.kind === "private" ? "Return to lobby" : room.kind === "practice" ? "Practice setup" : "Return to lobby"}</button>}<button className="soft" onClick={() => game.quit()}>Leave</button></div>
       {pick && <div className="modes sm">{modes.filter((m) => m.open || room.kind !== "public").map((m) => <button key={m.id} aria-pressed={m.id === room.opts.mode} onClick={() => { setPick(false); game.switchMode(m.id); }}><b>{m.name}</b><span>{m.line}</span></button>)}</div>}
       {!game.isLocal && <p className="note">{room.kind === "public" ? `Next match in ${secs}` : `Back to the room in ${secs}`}{room.kind === "private" && room.opts.mode !== r.mode ? `. Next up: ${rulesOf(room.opts.mode).name}` : ""}{humans.length > 1 ? `. ${humans.filter((x) => x.ready).length} of ${humans.length} ready.` : "."}</p>}
     </div></div></>

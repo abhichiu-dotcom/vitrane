@@ -1,0 +1,6 @@
+@import "@fontsource-variable/saira/wdth.css";
+:root { color-scheme: dark; } * { box-sizing: border-box; }
+body { margin: 0; background: #06080b; color: #cfd8e0; font: 400 17px/1.65 "Saira Variable", system-ui, sans-serif; }
+main { max-width: 68ch; margin: 0 auto; padding: clamp(28px, 7vh, 80px) 24px 90px; }
+h1 { font-weight: 220; font-stretch: 125%; font-size: clamp(38px, 7vw, 64px); line-height: 1.05; color: #eef2f6; margin: 14px 0 10px; } h2 { font-weight: 500; font-size: 21px; color: #eef2f6; margin: 40px 0 8px; } p, ul { margin: 0 0 14px; } li { margin-bottom: 7px; }
+a { color: #ffb08a; text-underline-offset: 3px; } :focus-visible { outline: 2px solid #ff6a2b; outline-offset: 4px; } .soft { color: #97a2ae; font-size: 15.5px; }

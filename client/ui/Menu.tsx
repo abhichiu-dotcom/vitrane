@@ -9,17 +9,8 @@ import { keyName, read, write, type Action } from "../game/settings.ts";
 import { sound } from "../audio/sound.ts";
 import { Guest, Mark, Page, Seg, hexOf, n } from "./parts.tsx";
 
+const about = noServer ? "https://vitrane.onrender.com/" : "./";
 const touch = matchMedia("(pointer: coarse)").matches;
-
-/** Any key, tap or controller button. It also gives the browser the press it needs before it plays sound. */
-export function Title() {
-  const { code } = useGame();
-  useEffect(() => {
-    const go = (e: Event) => { if (e instanceof KeyboardEvent && (e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab")) return; e.preventDefault(); game.enter(); }; addEventListener("keydown", go); addEventListener("pointerup", go);
-    const pads = setInterval(() => { if (navigator.getGamepads?.().some((g) => g?.buttons.some((b) => b.pressed))) game.enter(); }, 80); return () => { removeEventListener("keydown", go); removeEventListener("pointerup", go); clearInterval(pads); };
-  }, []);
-  return <main className="title"><h1>Vitrane</h1><button autoFocus onClick={() => game.enter()}>{code ? `${touch ? "Tap" : "Press any key"} to join room ${code}` : touch ? "Tap to enter" : "Press any key"}</button></main>;
-}
 
 export function Chip() {
   const { profile: p, conn, crowd, account, saved } = useGame(), l = levelOf(p.xp), a = xpFor(l), b = xpFor(l + 1), on = conn === "on";
@@ -40,6 +31,7 @@ export function Home() {
       <button className="ride" autoFocus={!touch} onClick={() => game.go("play")}>Play<i /></button>
       <nav aria-label="Main menu">{items.map(([k, t, x]) => <button key={k} onClick={() => game.go(k)}>{t}{x && <em className={asks.length && k === "friends" ? "new" : ""}>{x}</em>}</button>)}</nav>
       <button className="small" onClick={() => game.go("help")}>How to ride</button>
+      <p className="about"><a href={about + "privacy"} target="_blank" rel="noopener">Privacy</a><a href={about + "terms"} target="_blank" rel="noopener">Terms</a></p>
     </main>
   );
 }
