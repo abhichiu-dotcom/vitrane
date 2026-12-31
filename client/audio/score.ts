@@ -42,6 +42,7 @@ export class Score {
   feel(level: number, last: boolean, dt: number) { this.heat += (level - this.heat) * Math.min(1, dt * (level > this.heat ? 1.6 : 0.6)); if (last) this.last = true; for (const p of [this.now, this.next]) p?.layers.forEach((g, i) => i && g.gain.setTargetAtTime(p.name === "final" ? Math.max(0.6, this.top) : this.top, this.ac.currentTime, 0.12)); }
   /** You are out: the music goes on without you, next door. */
   muffle() { if (this.mode !== "race") return; const t = this.ac.currentTime, f = this.dull.frequency; f.cancelScheduledValues(t); f.setTargetAtTime(340, t, 0.09); f.setTargetAtTime(2600, t + 2.4, 1.3); this.out.gain.setTargetAtTime(0.72, t, 0.2); }
+  /** Back on the bike. */ clear() { if (this.mode === "race") this.open(0.35); }
   finish(won: boolean) { if (this.mode !== "race") return; this.mode = "over"; this.after = "lobby"; this.open(0.05); const n = won ? "victory" : "defeat"; this.when([n], () => this.change(n, this.line(0.03, won ? 1 : 2), won ? 0.05 : 0.5)); }
 
   /** Looks a little ahead and lines up whatever comes next. Call it often. */
