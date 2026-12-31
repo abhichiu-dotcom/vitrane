@@ -1,14 +1,15 @@
-import { createReadStream, existsSync, statSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage } from "node:http";
 import { randomInt, randomUUID } from "node:crypto";
-import { extname, join, normalize, resolve } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import { DT } from "../shared/config.ts";
 import { Room, type Member } from "../shared/room.ts";
 import { levelOf, allowedLook, boardPoints, cleanName, dayOf, fresh, isUsername, record } from "../shared/progress.ts";
 import { isMode, modes, type ModeId } from "../shared/modes.ts";
 import type { AccountOp, Doing, Options, Person, ToClient, ToServer } from "../shared/protocol.ts";
+import { encode } from "../shared/wire.ts";
 import { Limit, isKey, plain } from "./accounts.ts";
+import { serve } from "./files.ts";
+import { objection, refusal } from "./names.ts";
 import { openPostgres } from "./postgres.ts";
 import { boards, openSqlite, type Board, type Bond, type Known, type Result, type Row, type Span, type Store, type Top } from "./store.ts";
 
@@ -20,17 +21,22 @@ const ORIGINS = (process.env.ALLOWED_ORIGINS ?? "").split(",").map((s) => s.trim
 const store: Store = process.env.DATABASE_URL ? await openPostgres(process.env.DATABASE_URL) : openSqlite(process.env.DATABASE_FILE ?? "data/vitrane.db");
 /** Render's free plan starts from an empty disk after every sleep. Without a database, say so before anyone makes an account. */
 const KEEPS = !!process.env.DATABASE_URL || !!process.env.DATABASE_FILE || !process.env.RENDER;
-const dist = resolve("dist");
 
-type Client = { ws: WebSocket; row: Row | null; room: Room | null; member: Member | null; tokens: number; alive: boolean; ip: string; busy: boolean; token: string; /** friends and requests, read once and then kept up to date */ bonds: Bond[] | null; /** what friends were last told */ told: string; stale: boolean };
+type Client = { ws: WebSocket; row: Row | null; room: Room | null; member: Member | null; tokens: number; alive: boolean; ip: string; busy: boolean; token: string; /** friends and requests, read once and then kept up to date */ bonds: Bond[] | null; /** what friends were last told */ told: string; stale: boolean; /** the last headcount they got */ crowd: string };
 const clients = new Set<Client>();
 const rooms = new Map<string, Room>();
 /** Seats held for people whose connection dropped, by player id. */
 const seats = new Map<string, { room: Room; member: Member }>();
 
+/** Whether the last thing asked of the database worked. */ let reachable = true;
+/** Where a visitor is. Render's front door writes this header itself, so it can't be made up there. */
+const from = (req: IncomingMessage) => String((process.env.RENDER && req.headers["cf-connecting-ip"]) || req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
+/** How often one address may do things that cost something. Generous, because a school or a dormitory can share one. */
+const asks = new Limit(90, 60e3), joins = new Limit(150, 60e3), guests = new Limit(80, 60 * 60e3), codes = new Limit(25, 10 * 60e3);
+const HERE = 40;
+
 /* ---------- web pages and leaderboards ---------- */
 
-const types: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".png": "image/png", ".webp": "image/webp", ".json": "application/json", ".glb": "model/gltf-binary", ".mp3": "audio/mpeg" };
 const spans: Span[] = ["day", "week", "all"];
 /** Which boards were asked for lately. Everyone who opens the same one within a few seconds shares the answer. */
 const cached = new Map<string, { at: number; data: Promise<Top[]> }>();
@@ -40,25 +46,23 @@ function board(by: Board, span: Span) { const key = by + span, old = cached.get(
 const page = (rows: Top[], me: string) => { const i = me ? rows.findIndex((r) => r.code === me) : -1, out = ({ id: _, ...r }: Top) => r; return { rows: rows.slice(0, 50).map(out), you: i >= 0 ? { rank: i + 1, ...out(rows[i]) } : null }; };
 
 const http = createServer(async (req, res) => {
-  const url = new URL(req.url ?? "/", "http://x");
+  let url: URL; try { url = new URL(req.url ?? "/", "http://x"); } catch { res.writeHead(400); return void res.end(); }
   const json = (code: number, body: unknown) => { res.writeHead(code, { "content-type": "application/json", "access-control-allow-origin": "*", "access-control-allow-headers": "x-token", "cache-control": "no-store" }); res.end(JSON.stringify(body)); };
   try {
     if (req.method === "OPTIONS") return json(200, {});
-    if (url.pathname === "/api/health") return json(200, { ok: true, players: clients.size, rooms: rooms.size });
+    // the host asks this every few seconds, so it never wakes the database: it only says how the last real request went
+    if (url.pathname === "/api/health") return json(200, { ok: true, players: clients.size, rooms: rooms.size, database: !KEEPS ? "none" : reachable ? "ok" : "unreachable", version: (process.env.RENDER_GIT_COMMIT ?? "local").slice(0, 7) });
+    if (url.pathname.startsWith("/api/")) { const ip = from(req), wait = asks.wait(ip); if (wait) { res.setHeader("retry-after", wait); return json(429, { error: "Too many requests. Wait a moment." }); } asks.hit(ip); }
     if (url.pathname === "/api/leaderboard" || url.pathname === "/api/friends") {
       const q = url.searchParams, by = boards.includes(q.get("by") as Board) ? (q.get("by") as Board) : "points", span = spans.includes(q.get("span") as Span) ? (q.get("span") as Span) : "all";
       if (url.pathname === "/api/leaderboard") return json(200, page(await board(by, span), String(q.get("me") ?? "").slice(0, 6)));
       const row = await store.byToken(String(req.headers["x-token"] ?? "").slice(0, 100)); if (!row) return json(401, { error: "Sign in first" }); // only you and your friends. Your token says who you are.
       return json(200, page(await store.top(by, 101, { span, friendsOf: row.id }), row.code));
     }
-    if (req.method !== "GET") return json(405, { error: "Not allowed" });
-    let file = normalize(join(dist, decodeURIComponent(url.pathname)));
-    if (!file.startsWith(dist)) return json(404, { error: "Not found" });
-    if (!existsSync(file) || statSync(file).isDirectory()) file = join(dist, "index.html");
-    if (!existsSync(file)) return json(404, { error: "Run `npm run build` first." });
-    res.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream", "cache-control": file.includes("/assets/") ? "public, max-age=31536000, immutable" : /\/(models|tex|sky|audio)\//.test(file) ? "public, max-age=86400" : "no-cache", "x-content-type-options": "nosniff" });
-    createReadStream(file).pipe(res);
-  } catch (e) { if (e instanceof URIError) return json(400, { error: "Bad request" }); console.error("request failed", url.pathname, e); json(500, { error: "Something went wrong" }); }
+    if (url.pathname.startsWith("/api/")) return json(404, { error: "Not found" });
+    if (req.method !== "GET" && req.method !== "HEAD") return json(405, { error: "Not allowed" });
+    return serve(req, res, decodeURIComponent(url.pathname));
+  } catch (e) { if (res.headersSent) return void res.destroy(); if (e instanceof URIError) return json(400, { error: "Bad request" }); console.error("request failed", url.pathname, e); json(500, { error: "Something went wrong" }); }
 });
 
 /* ---------- rooms ---------- */
@@ -70,6 +74,7 @@ function makeRoom(kind: "public" | "private", opts: Partial<Options>, people = f
   if (rooms.size >= MAX_ROOMS) return null;
   const room = new Room(newCode(), kind, opts); room.people = people;
   room.onKick = (m) => { const c = [...clients].find((x) => x.member === m); if (c) { c.room = null; c.member = null; send(c, { t: "left" }); send(c, { t: "no", why: "The host removed you from the room." }); } };
+  room.onIdle = (m) => { const c = [...clients].find((x) => x.member === m); if (c) { c.room = null; c.member = null; send(c, { t: "left", gone: true }); send(c, { t: "no", why: "You didn't touch the controls all match, so your seat went to someone else." }); } };
   const run = randomUUID(); // together with the match number and the player, this names a result once and for all
   room.onResult = (m, o, match) => {
     const row = rowOf.get(m); if (!row) return; const today = dayOf(), earned = record(row.profile, o, today);
@@ -81,7 +86,13 @@ function makeRoom(kind: "public" | "private", opts: Partial<Options>, people = f
   return room;
 }
 /** Saves a match, and tries again for a few minutes if the database can't be reached. Saving twice does no harm. */
-async function keep(row: Row, result: Result | null) { for (let i = 0; i < 7; i++) { try { await store.finish(row, result); return; } catch (e) { console.error("could not save a match, trying again", (e as Error).message); await new Promise((r) => setTimeout(r, 1000 * 2 ** i)); } } }
+async function keep(row: Row, result: Result | null) {
+  const s = saving.get(row.id) ?? { row, n: 0 }; s.n++; saving.set(row.id, s);
+  try { for (let i = 0; i < 9; i++) { try { await store.finish(row, result); reachable = true; return; } catch (e) { reachable = false; console.error("could not save a match, trying again", (e as Error).message); await new Promise((r) => setTimeout(r, closing ? 500 : 1000 * 2 ** i)); } } console.error("gave up saving a match of", row.id); }
+  finally { if (!--s.n) saving.delete(row.id); }
+}
+/** Players whose latest match is still on its way to the database. Someone who reloads the page now must get this version, not the older one from the database. */
+const saving = new Map<string, { row: Row; n: number }>(); let closing = false;
 const rowOf = new WeakMap<Member, Row>();
 
 function enter(c: Client, room: Room) {
@@ -96,27 +107,34 @@ function leave(c: Client) {
 
 /* ---------- connections ---------- */
 
+let packed: { of: ToClient | null; bytes: Uint8Array } = { of: null, bytes: new Uint8Array() };
 function send(c: Client, m: ToClient) {
   if (c.ws.readyState !== 1) return;
-  if (m.t === "s" && c.ws.bufferedAmount > 64_000 && !m.e) return; // a slow line skips positions, never events
-  c.ws.send(JSON.stringify(m));
+  const waiting = c.ws.bufferedAmount; if (m.t === "s" && waiting > 64_000 && !m.e) return; // a slow line skips positions, never events
+  if (waiting > 1_500_000) return c.ws.terminate(); // this one isn't coming through at all. They can come back to their seat.
+  if (m.t !== "s") return c.ws.send(JSON.stringify(m));
+  if (packed.of !== m) packed = { of: m, bytes: encode(m) }; c.ws.send(packed.bytes); // everyone in a room gets the same positions, so they are packed once
 }
 
+/** What a request costs beyond the one every message does. Riding is cheap; whatever asks the database isn't. */
+const BURST = 100;
+const COST: Record<string, number> = { hello: 5, play: 4, create: 4, join: 3, profile: 5, friends: 2, friend: 4, find: 3, card: 3, invite: 3, account: 5, start: 3, opts: 1 };
 /** Who left since friends were last told. */ const gone = new Set<string>();
-const wss = new WebSocketServer({ server: http, path: "/play", maxPayload: 2048, verifyClient: ({ origin }: { origin: string }) => !ORIGINS.length || ORIGINS.includes(origin) });
+const wss = new WebSocketServer({ server: http, path: "/play", maxPayload: 2048, verifyClient: ({ origin, req }: { origin: string; req: IncomingMessage }) => (ORIGINS.length ? ORIGINS.includes(origin) : !origin || nameOf(origin) === nameOf("http://" + req.headers.host)) });
+/** Only this server's own page may connect, unless ALLOWED_ORIGINS names others. */
+function nameOf(address: string) { try { return new URL(address).hostname; } catch { return "?"; } }
 
 wss.on("connection", (ws, req) => {
-  const ip = String((process.env.RENDER && req.headers["cf-connecting-ip"]) || req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
-  if ([...clients].filter((c) => c.ip === ip).length >= 24) { ws.close(1008, "Too many connections"); return; }
-  const c: Client = { ws, row: null, room: null, member: null, tokens: 60, alive: true, ip, busy: false, token: "", bonds: null, told: "", stale: false };
+  const ip = from(req); ws.on("error", () => {}); joins.hit(ip);
+  if (closing || joins.wait(ip) || [...clients].filter((c) => c.ip === ip).length >= HERE) { ws.close(closing ? 1012 : 1013, "busy"); return; }
+  const c: Client = { ws, row: null, room: null, member: null, tokens: BURST, alive: true, ip, busy: false, token: "", bonds: null, told: "", stale: false, crowd: "" };
   clients.add(c);
   ws.on("pong", () => (c.alive = true));
-  ws.on("error", () => {});
   ws.on("message", (data, binary) => {
     if (binary || (c.tokens -= 1) < 0) { if (c.tokens < -200) ws.close(1008, "Too many messages"); return; }
     let msg: ToServer;
     try { msg = JSON.parse(String(data)); } catch { return; }
-    if (!msg || typeof msg !== "object" || typeof msg.t !== "string") return;
+    if (!msg || typeof msg !== "object" || typeof msg.t !== "string") return; c.tokens -= COST[msg.t] ?? 0;
     handle(c, msg).catch((e) => { console.error("message failed", msg.t, e); if (!c.row) c.ws.close(1011, "try again"); });
   });
   ws.on("close", () => {
@@ -142,15 +160,16 @@ async function handle(c: Client, msg: ToServer) {
     case "create": { const room = makeRoom("private", msg.opts ?? {}); return room ? enter(c, room) : send(c, { t: "no", why: "Every arena is full right now. Try again in a minute." }); }
     case "join": {
       const room = rooms.get(String(msg.code ?? "").toUpperCase().trim());
-      if (!room || room.kind !== "private") return send(c, { t: "no", why: "No room has that code. Check it with your friend." });
+      if (codes.wait(c.ip)) return send(c, { t: "no", why: "Too many wrong codes. Wait a few minutes." });
+      if (!room || room.kind !== "private") { codes.hit(c.ip); return send(c, { t: "no", why: "No room has that code. Check it with your friend." }); }
       if (!room.open) return send(c, { t: "no", why: "That room is full." });
       return room === c.room ? undefined : enter(c, room);
     }
     case "leave": leave(c); return send(c, { t: "left" });
     case "profile": {
-      const p = row.profile, name = cleanName(msg.name); p.look = allowedLook(msg.look, p);
-      if (!row.account && name && name !== p.name) { if (await nameTaken(name)) send(c, { t: "no", why: `${name} is someone's username. Pick another name.` }); else p.name = name; } // a username stays as it is
-      await store.save(row).catch(() => {}); send(c, { t: "earned", earned: null, profile: p }); c.room?.tell(); return;
+      const p = row.profile, name = cleanName(msg.name), was = JSON.stringify([p.name, p.look]); p.look = allowedLook(msg.look, p);
+      if (!row.account && name && name !== p.name) { const o = objection(name); if (o) send(c, { t: "no", why: refusal[o] }); else if (await nameTaken(name)) send(c, { t: "no", why: `${name} is someone's username. Pick another name.` }); else p.name = name; } // a username stays as it is
+      if (JSON.stringify([p.name, p.look]) !== was) await store.save(row).then(() => (reachable = true), () => (reachable = false)); send(c, { t: "earned", earned: null, profile: p }); c.room?.tell(); return;
     }
     case "account": return account(c, row, msg);
     case "friends": case "friend": case "find": case "card": case "invite": return people(c, row, msg);
@@ -163,10 +182,13 @@ const nameTaken = async (n: string) => isUsername(n) && (await store.taken(n).ca
 async function hello(c: Client, msg: Extract<ToServer, { t: "hello" }>) {
   if (c.row || c.busy) return; c.busy = true; let row: Row | null = null, token: string | undefined; const had = typeof msg.token === "string" && msg.token.length < 100 ? msg.token : "";
   try {
-    row = had ? await soon(store.byToken(had)) : null;
-    if (!row) { let name = cleanName(msg.name) || rider(); if (await nameTaken(name)) name = rider(); const p = fresh(name); p.look = allowedLook(msg.look, p); ({ row, token } = await soon(store.create(p))); }
+    row = had ? await soon(store.byToken(had)) : null; if (row) row = saving.get(row.id)?.row ?? row;
+    if (!row) {
+      if (guests.wait(c.ip)) throw new Error("too many new players from one address"); guests.hit(c.ip); let name = cleanName(msg.name) || rider(); if (objection(name) || (await nameTaken(name))) name = rider(); const p = fresh(name); p.look = allowedLook(msg.look, p); ({ row, token } = await soon(store.create(p)));
+    }
+    reachable = true;
   } catch (e) { // the database is away. Nobody should have to wait for it to play.
-    console.error("no database, starting an unsaved guest:", (e as Error).message); const p = fresh(cleanName(msg.name) || rider()); p.look = allowedLook(msg.look, p); row = { id: "tmp-" + randomUUID(), code: "", account: null, since: dayOf(), profile: p, temp: true }; token = undefined;
+    const why = (e as Error).message; if (!why.startsWith("too many")) reachable = false; console.error("starting an unsaved guest:", why); const wish = cleanName(msg.name), p = fresh(wish && !objection(wish) ? wish : rider()); p.look = allowedLook(msg.look, p); row = { id: "tmp-" + randomUUID(), code: "", account: null, since: dayOf(), profile: p, temp: true }; token = undefined;
   }
   const other = [...clients].find((o) => o !== c && o.row?.id === row!.id);
   if (other) { // the same player in a second tab
@@ -194,7 +216,7 @@ async function account(c: Client, row: Row, msg: Extract<ToServer, { t: "account
     const wait = Math.max(wrong.wait("n" + low), wrongHere.wait(c.ip), op === "register" ? made.wait(c.ip) : 0); if (wait) return no(`Too many tries. Wait ${wait > 90 ? `${Math.ceil(wait / 60)} minutes` : `${wait} seconds`}.`);
     if (!isKey(op === "recover" ? msg.next : msg.key)) return no("Something went wrong with that password. Try again."); const miss = (why: string, who = low) => { wrong.hit("n" + who); wrongHere.hit(c.ip); no(why); };
     if (op === "register") {
-      if (!isUsername(name)) return no("Usernames are 3 to 16 letters and numbers. Dots, dashes and underscores can go in between.");
+      if (!isUsername(name)) return no("Usernames are 3 to 16 letters and numbers. Dots, dashes and underscores can go in between."); const o = objection(name); if (o) return no(refusal[o]);
       const r = await store.register(row, name, msg.key!); if (r === "taken") return no("That username is taken."); if (r === "already") return no("You already have an account."); made.hit(c.ip); if (c.member) { c.member.guest = false; c.room?.tell(); }
       send(c, { t: "account", op, recovery: r.recovery }); send(c, { t: "hello", profile: row.profile, code: row.code, online: crowd().online, account: row.account, saved: true, keeps: KEEPS });
     } else if (op === "login") { const r = await store.login(name, msg.key!); if (!r) return miss("That username and password don't match."); wrong.clear("n" + low); leave(c); send(c, { t: "account", op, token: r.token }); }
@@ -245,6 +267,9 @@ function crowd(): Extract<ToClient, { t: "crowd" }> { const count: Partial<Recor
 
 /* ---------- the clock ---------- */
 
+/** One match broke. Its riders go back to the menu with an explanation; every other match goes on. */
+function fold(room: Room) { rooms.delete(room.code); for (const c of clients) if (c.room === room) { c.room = null; c.member = null; send(c, { t: "left", gone: true }); send(c, { t: "no", why: "Something went wrong in that match, so it had to stop. It wasn't your fault, and it doesn't count against you." }); } for (const [id, s] of seats) if (s.room === room) seats.delete(id); }
+
 let last = performance.now(), owed = 0;
 /** Runs after waiting messages have been read. Otherwise a server that was held up for a moment would play the missed time without the controls people sent for it. */
 const turn = () => {
@@ -252,23 +277,31 @@ const turn = () => {
   owed = Math.min(0.25, owed + (now - last) / 1000); last = now;
   while (owed >= DT) {
     owed -= DT;
-    for (const r of rooms.values()) { try { r.step(); } catch (e) { console.error("room failed", r.code, e); rooms.delete(r.code); } }
+    for (const r of rooms.values()) { try { r.step(); } catch (e) { console.error("room failed", r.code, e); fold(r); } }
   }
-  for (const [code, r] of rooms) if (r.empty > 30) rooms.delete(code);
+  for (const [code, r] of rooms) if (r.empty > 30) { rooms.delete(code); for (const [id, s] of seats) if (s.room === r) seats.delete(id); }
 };
 const loop = setInterval(() => setImmediate(turn), 1000 / 120);
 let ticks = 0;
 const second = setInterval(() => {
   ticks++; const changed = new Set<string>();
-  for (const c of clients) { c.tokens = Math.min(60, c.tokens + 40); if (!c.row) continue; const d = doing(c.row.id), now = d.doing + d.mode; if (now !== c.told) { c.told = now; changed.add(c.row.id); } }
+  for (const c of clients) { c.tokens = Math.min(BURST, c.tokens + 40); if (!c.row) continue; const d = doing(c.row.id), now = d.doing + d.mode; if (now !== c.told) { c.told = now; changed.add(c.row.id); } }
   for (const id of gone) changed.add(id); gone.clear();
   if (changed.size) for (const c of clients) if (c.bonds?.some((b) => b.ok && changed.has(b.id))) c.stale = true;
   for (const c of clients) if (c.stale) void tellFriends(c).catch(() => {});
-  if (ticks % 3 === 0) { const m = crowd(); for (const c of clients) if (c.row && (!c.room || c.room.phase === "lobby")) send(c, m); }
+  if (ticks % 3 === 0) { const m = crowd(), now = JSON.stringify(m); for (const c of clients) if (c.row && (!c.room || c.room.phase === "lobby") && c.crowd !== now) { c.crowd = now; send(c, m); } }
   if (ticks % 20 === 0) for (const c of clients) if (c.row?.temp && !c.room && c.token) void store.byToken(c.token).then((r) => r && c.ws.close(1012, "saved again"), () => {}); // the database is back: come in again as yourself
 }, 1000);
 const beat = setInterval(() => { for (const c of clients) { if (!c.alive) { c.ws.terminate(); continue; } c.alive = false; c.ws.ping(); } }, 15000);
 
 http.listen(PORT, () => console.log(`Vitrane is running at http://localhost:${PORT}`));
-const stop = () => { clearInterval(loop); clearInterval(second); clearInterval(beat); for (const c of clients) c.ws.close(1012, "restarting"); http.close(); store.close(); process.exit(0); };
-process.on("SIGTERM", stop); process.on("SIGINT", stop);
+const day = setInterval(() => void store.daily().catch((e) => console.error("housekeeping failed", (e as Error).message)), 24 * 60 * 60e3);
+/** The host is replacing or stopping this server. Everyone is told, and matches that just ended are saved first. */
+async function stop(code = 0) {
+  if (closing) return; closing = true; for (const t of [loop, second, beat, day]) clearInterval(t); http.close(); for (const c of clients) c.ws.close(1012, "restarting");
+  const end = Date.now() + 20e3; while (saving.size && Date.now() < end) await new Promise((r) => setTimeout(r, 50)); if (saving.size) console.error(`stopping with ${saving.size} players unsaved`);
+  await Promise.race([Promise.resolve(store.close()).catch(() => {}), new Promise((r) => setTimeout(r, 2000))]); process.exit(code);
+}
+process.on("SIGTERM", () => void stop()); process.on("SIGINT", () => void stop());
+process.on("unhandledRejection", (e) => console.error("unhandled", e)); // one request went wrong; everyone else can go on
+process.on("uncaughtException", (e) => { console.error("the server broke and restarts", e); void stop(1); }); // after this nothing can be trusted, so save and let the host start it again

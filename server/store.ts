@@ -17,6 +17,8 @@ export type Result = { id: string; day: string; mode: ModeId; points: number; sc
 /** Everything but xp and rating is worked out from public matches only, so friends in a private room can't push each other up. */
 export type Board = "points" | "rating" | "wins" | "shatters" | "bestScore" | "winRate" | "xp";
 export const boards: Board[] = ["points", "rating", "wins", "shatters", "bestScore", "winRate", "xp"];
+/** Guests, and signed-in browsers, that nobody has used for this many days are forgotten. Accounts stay. */ export const FORGET = 180;
+/** Browsers one player can be signed in on. The oldest makes room. */ const SIGNED_IN = 12;
 /** Matches it takes to appear under win rate. */ export const ENOUGH = { day: 3, week: 5, all: 10 };
 export type Span = "day" | "week" | "all";
 export type Top = { id: string; name: string; level: number; value: number; look: Look; code: string };
@@ -51,7 +53,11 @@ export interface Store {
   accept(id: string, other: string): Promise<"ok" | "full" | "gone">;
   /** Ends a friendship, takes back a request, or turns one down. */
   unbind(id: string, other: string): Promise<void>;
-  close(): void;
+  /** Housekeeping, once a day. */
+  daily(): Promise<void>;
+  dump(): Promise<Record<string, Record<string, any>[]>>;
+  restore(data: Record<string, Record<string, any>[]>): Promise<Record<string, number>>;
+  close(): Promise<void> | void;
 }
 
 /** Every number kept for a player: its name in the game, in the table, and its type there. */
@@ -65,8 +71,9 @@ const newCode = () => Array.from({ length: 6 }, () => letters[randomInt(letters.
 export const monday = (day: string) => { const d = new Date(day + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
 
 /** sql uses $1, $2 ... Several statements given to `together` must all happen or none. */
-export type Db = { run(sql: string, args?: unknown[]): Promise<Record<string, any>[]>; together(list: [sql: string, args: unknown[]][]): Promise<void>; columns(table: string): Promise<string[]>; close(): void; real: string; /** how to compare text byte by byte, so a search can use the index */ exact: string };
+export type Db = { run(sql: string, args?: unknown[]): Promise<Record<string, any>[]>; together(list: [sql: string, args: unknown[]][]): Promise<void>; columns(table: string): Promise<string[]>; close(): Promise<void> | void; real: string; /** how to compare text byte by byte, so a search can use the index */ exact: string };
 
+/** In the order they have to be filled. */ const TABLES = ["players", "sessions", "bonds", "results"];
 export class SqlStore implements Store {
   private ready: Promise<unknown> | null = null;
   constructor(private db: Db) {}
@@ -74,20 +81,36 @@ export class SqlStore implements Store {
   private open() { return (this.ready ??= this.setup().catch((e) => { this.ready = null; throw e; })); }
   private async setup() {
     const { db } = this, type = (t: string) => (t === "REAL" ? db.real : t);
-    await db.run(`CREATE TABLE IF NOT EXISTS players (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL, look TEXT NOT NULL, ${kept.map(([, c, t]) => `${c} ${type(t)} NOT NULL`).join(", ")}, created TEXT, seen TEXT)`);
-    const have = await db.columns("players"); for (const [, c, t] of added) if (!have.includes(c)) await db.run(`ALTER TABLE players ADD COLUMN ${c} ${type(t)} NOT NULL DEFAULT ${t === "TEXT" ? "''" : c === "rating" ? RATING.start : 0}`);
+    await db.run(`CREATE TABLE IF NOT EXISTS players (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL, look TEXT NOT NULL, ${kept.map(([, c, t]) => `${c} ${type(t)} NOT NULL CHECK (${c} >= 0)`).join(", ")}, created TEXT, seen TEXT)`);
+    const have = await db.columns("players"); for (const [, c, t] of added) if (!have.includes(c)) await db.run(`ALTER TABLE players ADD COLUMN ${c} ${type(t)} NOT NULL DEFAULT ${t === "TEXT" ? "''" : `${c === "rating" ? RATING.start : 0} CHECK (${c} >= 0)`}`);
     for (const [c, t] of [["code", "TEXT"], ["handle", "TEXT" + db.exact], ["pass", "TEXT"], ["recovery", "TEXT"], ["feats", "TEXT"]]) if (!have.includes(c)) await db.run(`ALTER TABLE players ADD COLUMN ${c} ${t}`);
     for (const q of ["UNIQUE INDEX IF NOT EXISTS players_code ON players (code)", "UNIQUE INDEX IF NOT EXISTS players_handle ON players (handle)", "INDEX IF NOT EXISTS players_xp ON players (xp)", "INDEX IF NOT EXISTS players_rating ON players (rating)"]) await db.run("CREATE " + q);
-    await db.run(`CREATE TABLE IF NOT EXISTS results (id TEXT PRIMARY KEY, player TEXT NOT NULL, day TEXT NOT NULL, mode TEXT NOT NULL, points INTEGER NOT NULL, score INTEGER NOT NULL, kills INTEGER NOT NULL, deaths INTEGER NOT NULL, won INTEGER NOT NULL)`);
+    await db.run(`CREATE TABLE IF NOT EXISTS results (id TEXT PRIMARY KEY, player TEXT NOT NULL REFERENCES players (id) ON DELETE CASCADE, day TEXT NOT NULL, mode TEXT NOT NULL, points INTEGER NOT NULL CHECK (points BETWEEN 0 AND 200), score INTEGER NOT NULL CHECK (score >= 0), kills INTEGER NOT NULL CHECK (kills >= 0), deaths INTEGER NOT NULL CHECK (deaths >= 0), won INTEGER NOT NULL CHECK (won IN (0, 1)))`);
     await db.run("CREATE INDEX IF NOT EXISTS results_day ON results (day)"); await db.run("CREATE INDEX IF NOT EXISTS results_player ON results (player, points)");
     // one row per signed-in browser. Tables from before accounts kept a single one with the player.
-    if (!(await db.columns("sessions")).length) { await db.run("CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, player TEXT NOT NULL, created TEXT)"); await db.run("CREATE INDEX IF NOT EXISTS sessions_player ON sessions (player)"); await db.run("INSERT INTO sessions (hash, player, created) SELECT token_hash, id, created FROM players WHERE true ON CONFLICT DO NOTHING"); }
+    if (!(await db.columns("sessions")).length) { await db.run("CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, player TEXT NOT NULL REFERENCES players (id) ON DELETE CASCADE, created TEXT)"); await db.run("CREATE INDEX IF NOT EXISTS sessions_player ON sessions (player)"); await db.run("INSERT INTO sessions (hash, player, created) SELECT token_hash, id, created FROM players WHERE true ON CONFLICT DO NOTHING"); }
+    if (!(await db.columns("sessions")).includes("seen")) { await db.run("ALTER TABLE sessions ADD COLUMN seen TEXT"); await db.run("UPDATE sessions SET seen = $1", [new Date().toISOString()]); }
     // one row per pair, the smaller id first, so the same two people can never be tied twice
     if (!(await db.columns("bonds")).length) {
-      await db.run("CREATE TABLE IF NOT EXISTS bonds (a TEXT NOT NULL, b TEXT NOT NULL, asker TEXT NOT NULL, ok INTEGER NOT NULL, since TEXT, PRIMARY KEY (a, b))"); await db.run("CREATE INDEX IF NOT EXISTS bonds_b ON bonds (b)");
+      await db.run(`CREATE TABLE IF NOT EXISTS bonds (a TEXT NOT NULL REFERENCES players (id) ON DELETE CASCADE, b TEXT NOT NULL REFERENCES players (id) ON DELETE CASCADE, asker TEXT NOT NULL, ok INTEGER NOT NULL CHECK (ok IN (0, 1)), since TEXT, PRIMARY KEY (a, b), CHECK (a < b${db.exact}), CHECK (asker IN (a, b)))`); await db.run("CREATE INDEX IF NOT EXISTS bonds_b ON bonds (b)");
       if ((await db.columns("follows")).length) for (const f of await db.run("SELECT player, friend FROM follows")) await this.tie(f.player, f.friend, true); // lists from before requests existed
     }
-    await db.run("DELETE FROM players WHERE handle IS NULL AND matches = 0 AND seen < $1", [new Date(Date.now() - 14 * 864e5).toISOString()]); // guests who only looked around
+    await this.tidy();
+  }
+  /** Runs when the server starts and once a day. Guests who only looked around go after two weeks, the rest after half a year without a visit. */
+  private async tidy() {
+    const { db } = this, ago = (days: number) => new Date(Date.now() - days * 864e5).toISOString(); await db.run("DELETE FROM sessions WHERE seen < $1", [ago(FORGET)]);
+    await db.run("DELETE FROM players WHERE handle IS NULL AND ((matches = 0 AND seen < $1) OR seen < $2) AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.player = players.id AND s.seen >= $3)", [ago(14), ago(FORGET), ago(14)]);
+    for (const [t, c] of [["sessions", "player"], ["results", "player"], ["bonds", "a"], ["bonds", "b"]]) await db.run(`DELETE FROM ${t} WHERE NOT EXISTS (SELECT 1 FROM players p WHERE p.id = ${t}.${c})`); // tables from before the database did this by itself
+  }
+  async daily() { await this.open(); await this.tidy(); }
+  /** Everything, for a backup file. */
+  async dump() { await this.open(); const out: Record<string, Record<string, any>[]> = {}; for (const t of TABLES) out[t] = await this.db.run(`SELECT * FROM ${t}`); return out; }
+  /** Puts a backup into an empty database, all of it or nothing. */
+  async restore(data: Record<string, Record<string, any>[]>) {
+    await this.open(); const [{ n }] = await this.db.run("SELECT COUNT(*) AS n FROM players"); if (Number(n)) throw new Error("This database already has players. Restore into an empty one."); const list: [string, unknown[]][] = [];
+    for (const t of TABLES) { const have = await this.db.columns(t); for (const r of data[t] ?? []) { const cols = Object.keys(r).filter((c) => have.includes(c)); list.push([`INSERT INTO ${t} (${cols.join(", ")}) VALUES (${cols.map((_, i) => "$" + (i + 1)).join(", ")})`, cols.map((c) => r[c])]); } }
+    await this.db.together(list); return Object.fromEntries(TABLES.map((t) => [t, data[t]?.length ?? 0]));
   }
   private async run(sql: string, args?: unknown[]) { await this.open(); return this.db.run(sql, args); }
 
@@ -96,12 +119,13 @@ export class SqlStore implements Store {
     return { id: r.id, code: r.code ?? "", account: r.pass ? r.name : null, since: String(r.created ?? "").slice(0, 10), profile: { name: r.name, look: allowedLook(JSON.parse(r.look), { xp: r.xp, feats }), feats, ...stats } };
   }
   async byToken(token: string): Promise<Row | null> {
-    const [r] = await this.run("SELECT p.* FROM sessions s JOIN players p ON p.id = s.player WHERE s.hash = $1", [digest(token)]); if (!r) return null;
+    const [r] = await this.run("SELECT p.*, s.seen AS s_seen FROM sessions s JOIN players p ON p.id = s.player WHERE s.hash = $1", [digest(token)]); if (!r) return null; const now = new Date().toISOString(); if (String(r.s_seen ?? "").slice(0, 10) !== now.slice(0, 10)) await this.run("UPDATE sessions SET seen=$1 WHERE hash=$2", [now, digest(token)]); // once a day is enough to know they're still around
     for (let i = 0; !r.code && i < 5; i++) { const c = newCode(); try { await this.run("UPDATE players SET code=$1 WHERE id=$2 AND code IS NULL", [c, r.id]); r.code = c; } catch { /* taken: draw again */ } } // players from before friend codes
     return this.row(r);
   }
   async byCode(code: string) { const [r] = await this.run("SELECT * FROM players WHERE code = $1", [code]); return r ? this.row(r) : null; }
-  private async session(player: string) { const token = randomBytes(24).toString("base64url"); await this.run("INSERT INTO sessions (hash, player, created) VALUES ($1,$2,$3)", [digest(token), player, new Date().toISOString()]); return token; }
+  private async session(player: string) { const token = randomBytes(24).toString("base64url"); const now = new Date().toISOString(); await this.run("INSERT INTO sessions (hash, player, created, seen) VALUES ($1,$2,$3,$4)", [digest(token), player, now, now]);
+    const old = (await this.run("SELECT hash FROM sessions WHERE player=$1 ORDER BY seen DESC, created DESC", [player])).slice(SIGNED_IN); for (const { hash } of old) await this.run("DELETE FROM sessions WHERE hash=$1", [hash]); return token; }
   async create(p: Profile) {
     const id = randomBytes(9).toString("base64url"), now = new Date().toISOString(); let code = "";
     for (let i = 0; ; i++) { code = newCode(); if (!(await this.run("SELECT id FROM players WHERE code=$1", [code])).length || i > 8) break; }
@@ -173,11 +197,11 @@ export class SqlStore implements Store {
   async ask(id: string, other: string) { if (id === other || !(await this.run("SELECT 1 AS x FROM players WHERE id=$1", [other])).length) return "gone"; if ((await this.count(id, false)) >= 100 || (await this.count(id, true)) >= 30) return "full"; return this.tie(id, other); }
   async accept(id: string, other: string) { if ((await this.count(id, false)) >= 100) return "full"; const [a, b] = id < other ? [id, other] : [other, id]; return (await this.run("UPDATE bonds SET ok = 1, since = $1 WHERE a = $2 AND b = $3 AND asker = $4 AND ok = 0 RETURNING a", [new Date().toISOString(), a, b, other])).length ? "ok" : "gone"; }
   async unbind(id: string, other: string) { const [a, b] = id < other ? [id, other] : [other, id]; await this.run("DELETE FROM bonds WHERE a=$1 AND b=$2", [a, b]); }
-  close() { this.db.close(); }
+  close() { return this.db.close(); }
 }
 
 export function openSqlite(file: string) {
-  if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true }); const db = new DatabaseSync(file); if (file !== ":memory:") db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
+  if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true }); const db = new DatabaseSync(file); if (file !== ":memory:") db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 4000;"); db.exec("PRAGMA foreign_keys = ON");
   /** $1 may be used in any order here because every query numbers its values from left to right. */
   const run = (sql: string, args: unknown[] = []) => db.prepare(sql.replace(/\$\d+/g, "?")).all(...(args as any[])) as Record<string, any>[];
   return new SqlStore({ real: "REAL", exact: "", run: async (q, a) => run(q, a), columns: async (t) => run(`PRAGMA table_info(${t})`).map((c) => c.name), together: async (l) => { db.exec("BEGIN"); try { for (const [q, a] of l) run(q, a); db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; } }, close: () => db.close() });
