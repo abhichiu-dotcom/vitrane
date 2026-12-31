@@ -55,7 +55,18 @@ Public matches use 5 minutes and best of 3. A tie plays on for up to 45 seconds 
 
 Beating the same rider again and again pays 100%, 100%, 50%, 25%, then 10%. A person who never touched the controls is worth a quarter. All of these numbers are in `shared/score.ts`. Respawn times, protection, safe distances and how much old glass can stand (340 m per rider, oldest melts first) are in `shared/config.ts`. A mode is one entry in `shared/modes.ts`.
 
-**Leaderboards.** Each public match earns 0 to 200 points for how many riders you beat, winning, and your ratio. It counts for less against computer riders. Today adds up your best 5 matches, this week your best 15, all time your best 40, so a bad match never costs anything. Days and weeks (from Monday) change at midnight UTC. Private matches earn XP but never count here. Friends are added by a six-letter code or from a lobby or results screen.
+**Leaderboards.** Each public match earns 0 to 200 points for how many riders you beat, winning, and your ratio. It counts for less against computer riders. Today adds up your best 5 matches, this week your best 15, all time your best 40, so a bad match never costs anything. Days and weeks (from Monday) change at midnight UTC. Private matches earn XP but never count here. Other boards rank wins, eliminations, highest score, win rate (after 3, 5 or 10 matches), rating and level, for everyone or only your friends. All of it is worked out on the server from saved matches.
+
+**Rating.** Everyone starts at 1000 and it moves up and down with who you beat, like chess ratings. It's shown after 5 ranked matches. Only public matches against real people count, computer riders never do, and leaving early counts as losing to everyone. XP and level only ever go up and say how much you've played, not how good you are.
+
+## Accounts, friends and the garage
+
+- **Guests** can play everything at once. Creating an account keeps what a guest has earned. An account is a username and a password. There is no email and no real name.
+- **Passwords** never reach the server. The browser stretches them (PBKDF2, 600,000 rounds) and sends the result, which the server hashes again with a random salt (scrypt). Wrong guesses are limited per name and per address.
+- **Lost password.** Without an email there is only the recovery code, shown once when the account is made. Using it, or changing the password, signs out every other browser.
+- **Friends** are found by username, by friend code, or from a lobby or results screen. You see who is online or riding and can invite them into a private room. Asking someone who already asked you makes you friends.
+- **Achievements.** 18 of them, listed in `shared/feats.ts`, checked by the server after each match. Some unlock a look.
+- **Garage.** Bike, body color, finish, trail, glass, wheel light, light pattern and effect. Looks are earned by level or achievement, nothing is for sale, and no look changes how a bike rides. The server refuses a look you haven't earned.
 
 ## Put it online for free
 
@@ -80,7 +91,7 @@ To host the page somewhere else, build it with `VITE_SERVER_URL=https://your-ser
 ### What free hosting can't do
 
 - Render's free server sleeps after 15 minutes without traffic. The first visitor then waits about a minute. The game says so while it connects.
-- Its disk is erased whenever it sleeps or restarts. Without `DATABASE_URL`, levels and leaderboards disappear too.
+- Its disk is erased whenever it sleeps or restarts. Without `DATABASE_URL`, accounts, friends, levels and leaderboards disappear too, and the game warns people on the account screen.
 - It has one location. Players far away get more delay.
 - It has not been load tested. Expect a few dozen players, not thousands. The server caps itself at 40 rooms (`MAX_ROOMS`).
 
@@ -99,9 +110,11 @@ To host the page somewhere else, build it with `VITE_SERVER_URL=https://your-ser
 - `client/game/bike.ts` dresses the ride: the bank follows from speed and turning rate as on a real motorcycle, power and brakes shift the weight, and the rider moves first. Position and heading come from the rules.
 - `client/game/surface.ts` is the one physically based material used by every solid object. `floor.ts` adds reflections that blur with roughness. `trail.ts` uploads each stretch of glass once and also paints its light onto a map that lights the floor, walls and bikes.
 - `client/audio/score.ts` conducts the music: sections change on bar lines, a second layer swells with the danger, and the last two riders bring in the final part.
-- `client/ui/` has the menus.
+- `server/store.ts` (SQLite) and `server/postgres.ts` keep players, sessions, friends and match results behind the same functions. `server/accounts.ts` has the hashing and the limits. If the database can't be reached, people still play, unsaved.
+- `client/game/view.ts` also films the menus: every menu is drawn over the live 3D scene, and `hall.ts` is the room for the garage, profiles and lobbies.
+- `client/ui/` has the menus. `nav.ts` moves through them with arrow keys or a controller.
 
-To add an arena, add an entry to `shared/arenas.ts` and a sky for it. To add a color, glass or light, add one to `shared/progress.ts`.
+To add an arena, add an entry to `shared/arenas.ts` and a sky for it. To add a color, finish, glass, light or effect, add one to `shared/progress.ts`.
 
 ## The art
 
@@ -123,13 +136,14 @@ Put the file in `public/audio/` and name it in `public/audio/score.json`. For ex
 
 ## Status
 
-**Done:** Arcade, Classic, Team battle and Team elimination, respawns with safe spots and protection, scoring with streaks and awards, a live scoreboard, results, private rooms with codes and invite links, matchmaking that fills seats with computer riders, practice at three levels, countdown, ready, rematch, spectating, reconnecting within 25 seconds, levels, XP, daily, weekly, all-time and friends leaderboards, records, 3 bikes, 10 colors, 4 kinds of glass, 3 lights, 3 arenas, 4 graphics levels plus automatic, key changes, touch and controller support, positional sound, and music that follows the match.
+**Done:** Arcade, Classic, Team battle and Team elimination, respawns with safe spots and protection, scoring with streaks and awards, a live scoreboard, results, private rooms with codes and invite links, matchmaking that fills seats with computer riders, practice at three levels, countdown, ready, rematch, spectating, reconnecting within 25 seconds, accounts, public profiles, friends with invites, levels, XP, achievements, rating, leaderboards, records, 3 bikes, 12 colors, 5 finishes, several kinds of glass, lights and effects, 3 arenas, detailed graphics settings, accessibility settings, key changes, touch and controller support, positional sound, and music that follows the match.
 
-**Not built:** accounts with passwords (a player is tied to one browser), chat, a skill rating (Elo) and matching by it, more than one server.
+**Not built:** chat, matching by rating (there would rarely be enough people waiting), changing a username, more than one server.
 
 **Known limits:**
 - The first visit downloads about 20 MB.
-- Clearing browser data loses that player, because there is no login to recover it.
+- A guest lives in one browser. Clearing its data loses them unless they made an account.
+- Losing both the password and the recovery code loses the account.
 - On delays above about 200 ms, other riders can be drawn a few meters off while they start a turn. Their glass is always exact.
 - Each match with five computer riders takes about 1% of a modern processor core. A free server has a tenth of a core, so expect a handful of matches at once there.
 - In teams, everyone shares two colors, so your own color only shows in the other modes.
