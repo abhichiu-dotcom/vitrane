@@ -23,7 +23,7 @@ class Batch {
   geo(base: THREE.BufferGeometry) { const g = new THREE.InstancedBufferGeometry(); g.index = base.index; for (const k of Object.keys(base.attributes)) g.setAttribute(k, base.attributes[k]); g.setAttribute("a", this.a); g.setAttribute("b", this.b); g.setAttribute("c", this.c); g.instanceCount = 0; this.geos.push(g); return g; }
   set(i: number, p: Pt, q: Pt, slot: number, c0: number, c1: number) { const k = i * 4; this.a.array.set([p[0], p[1], q[0], q[1]], k); this.b.array.set([p[2], q[2], slot, p[3]], k); this.c.array.set([q[3] - p[3], c0, c1, 0], k); this.dirty.push(i); }
   clear(i: number) { const k = i * 4; this.c.array.set([0, 0, 0, 0], k); this.dirty.push(i); }
-  flush(all = false) { for (const g of this.geos) g.instanceCount = this.top; if (!this.dirty.length && !all) return; let lo = Infinity, hi = -1; for (const i of this.dirty) { if (i < lo) lo = i; if (i > hi) hi = i; } this.dirty = []; for (const at of [this.a, this.b, this.c]) { at.clearUpdateRanges(); at.addUpdateRange(lo * 4, (hi - lo + 1) * 4); at.needsUpdate = true; } }
+  flush(all = false) { for (const g of this.geos) g.instanceCount = this.top; if (!this.dirty.length && !all) return; let lo = Infinity, hi = -1; for (const i of this.dirty) { if (i < lo) lo = i; if (i > hi) hi = i; } this.dirty = []; for (const at of [this.a, this.b, this.c]) { at.addUpdateRange(lo * 4, (hi - lo + 1) * 4); at.needsUpdate = true; } }
 }
 type Laid = { path: object | null; n: number; version: number; at: number[] };
 
@@ -74,7 +74,7 @@ export class Trails {
           vec3 white=vec3(1.,.965,.92); vec3 fil=mix(col,white,.42)*core*pulse*2.1+col*exp(-pow((fy-.17)/.22,2.))*.30;
           float rail=smoothstep(.868,.90,y); float lip=smoothstep(.972,.990,y)+smoothstep(.022,.0,abs(y-.895))*.55; vec3 rl=col*rail*.16+mix(col,white,.30)*lip*1.25;
           float foot=smoothstep(.055,.0,y); vec3 ft=col*foot*1.1;
-          float F=.045+.955*pow(1.-nv,5.); vec3 R=reflect(-V,n); vec3 refl=skyAt(vec3(R.x,abs(R.y),R.z),1.5+far*2.)*F*.8+glowAt(w+R*2.5,vec3(0.))*F*.6; float spec=pow(max(dot(n,normalize(V+normalize(vec3(-.4,.75,.35)))),0.),160.)*1.3;
+          float F=.045+.955*pow(1.-nv,5.); vec3 R=reflect(-V,n); vec3 refl=skyAt(vec3(R.x,abs(R.y),R.z),3.4+far)*F*.8+glowAt(w+R*2.5,vec3(0.))*F*.6; float spec=pow(max(dot(n,normalize(V+normalize(vec3(-.4,.75,.35)))),0.),160.)*1.3;
           vec3 melt=mix(col,vec3(1.,.62,.28),.35)*hot*(.05+.8*pow(vn(vec2(q.x*1.7-time*7.,y*5.+time*2.)),2.))*1.6;
           vec3 c=inner+col*.035+fil+rl+ft+melt+refl+spec; float edge=pow(1.-nv,3.)*.35; c+=col*edge*.55; if(cap>.5) c=mix(col,white,.35)*1.5;
           if(dead>-.04){ float k=exp(-pow((dead)/.05,2.)); c+=mix(col,white,.6)*k*2.6; }
