@@ -4,7 +4,7 @@ import { SqlStore, type Db } from "./store.ts";
 export type Query = (sql: string, args?: unknown[]) => Promise<{ rows: Record<string, any>[] }>;
 /** transact runs its argument on one connection, between BEGIN and COMMIT. */
 export function postgresDb(query: Query, transact: (f: (q: Query) => Promise<void>) => Promise<void>, close: () => void = () => {}): Db {
-  return { real: "DOUBLE PRECISION", run: async (q, a) => (await query(q, a)).rows, columns: async (t) => (await query("SELECT column_name FROM information_schema.columns WHERE table_name = $1 AND table_schema = current_schema()", [t])).rows.map((r) => r.column_name), together: (l) => transact(async (q) => { for (const [s, a] of l) await q(s, a); }), close };
+  return { real: "DOUBLE PRECISION", exact: ' COLLATE "C"', run: async (q, a) => (await query(q, a)).rows, columns: async (t) => (await query("SELECT column_name FROM information_schema.columns WHERE table_name = $1 AND table_schema = current_schema()", [t])).rows.map((r) => r.column_name), together: (l) => transact(async (q) => { for (const [s, a] of l) await q(s, a); }), close };
 }
 export async function openPostgres(url: string) {
   const { default: pg } = await import("pg"), pool = new pg.Pool({ connectionString: url, max: 4, connectionTimeoutMillis: 15000 });
