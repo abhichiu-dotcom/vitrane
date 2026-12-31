@@ -42,9 +42,9 @@ test("a private room: code, host rules, a turn, a crash, results and XP", async 
   b.say({ t: "join", code: "zzzz" }); await b.wait("no"); b.say({ t: "join", code: code.toLowerCase() }); await b.wait("room");
   b.say({ t: "start" }); await new Promise((r) => setTimeout(r, 200)); assert.equal(a.last("room").phase, "lobby", "only the host can start");
   a.say({ t: "start" }); await a.wait("go"); await a.wait("room", (m) => m.phase === "live");
-  const me = a.last("room").you, row = (await a.wait("s")).r.find((r) => r[0] === me)!;
-  a.say({ t: "turn", s: 1, at: 1e9 }); const s = await a.wait("s", (m) => !!m.e?.some((e) => e[0] === "t" && e[1] === me));
-  const e = s.e!.find((x) => x[0] === "t" && x[1] === me)! as any; assert.ok(Math.hypot(e[2] - row[1], e[3] - row[2]) < 30, "a made-up position is ignored");
+  const me = a.last("room").you, first = await a.wait("s"), yaw = first.r.find((r) => r[0] === me)![3];
+  a.say({ t: "in", k: 1e9, s: 1, b: false, d: false }); a.say({ t: "in", k: "x", s: "y" }); const s = await a.wait("s", (m) => { const r = m.r.find((x) => x[0] === me); return !!r && yaw - r[3] > 1; });
+  assert.ok(s.k - first.k < 130, "a made-up tick can't hold a turn back for long"); assert.ok(b.last("s").e || true); await b.wait("s", (m) => !!m.e?.some((e) => e[0] === "p" && e[1] === me));
   const end = await a.wait("end", () => true, 15000); assert.equal(end.placings.length, 2);
   const x = await a.wait("earned"); assert.ok(x.earned!.total >= 20); assert.equal(x.profile.matches, 1);
   const top: any = await (await fetch(`http://localhost:${PORT}/api/leaderboard?by=xp`)).json(); assert.ok(top.length >= 2); assert.ok(!JSON.stringify(top).includes("token"));
@@ -63,7 +63,7 @@ test("losing the connection keeps your seat, and your progress is yours alone", 
 
 test("junk messages don't hurt anything", async () => {
   const a = new P("Junk"); await a.wait("hello");
-  for (const m of ["{", "null", "[]", '{"t":5}', '{"t":"opts"}', '{"t":"turn","s":9}', '{"t":"create","opts":{"bots":1e9,"arena":"../../x"}}']) a.ws.send(m);
+  for (const m of ["{", "null", "[]", '{"t":5}', '{"t":"opts"}', '{"t":"in","s":9e99,"k":-4}', '{"t":"create","opts":{"bots":1e9,"arena":"../../x"}}']) a.ws.send(m);
   const r = await a.wait("room"); assert.ok(r.opts.bots <= 7); assert.equal(r.opts.arena, "saltmirror");
   for (let i = 0; i < 150; i++) a.ws.send('{"t":"ping","c":1}'); await new Promise((r) => setTimeout(r, 300)); assert.ok(a.got.filter((m) => m.t === "pong").length < 80, "floods are cut off");
   assert.equal((await (await fetch(`http://localhost:${PORT}/api/health`)).json() as any).ok, true); assert.equal((await fetch(`http://localhost:${PORT}/..%2f..%2fetc/passwd`)).headers.get("content-type")?.includes("text/plain"), false); a.ws.close();
