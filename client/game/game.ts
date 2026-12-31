@@ -26,7 +26,7 @@ export type Award = { key: number; id: AwardId };
 export type Results = { winner: number; placings: Placing[]; sides: number[]; time: number; mode: ModeId; until: number };
 export type RoundState = { winner: number; round: number; rounds: number; sides: number[]; until: number };
 export type Friend = { name: string; code: string; level: number; online: boolean };
-type State = { screen: Screen; conn: "none" | "connecting" | "on" | "down"; online: number; profile: Profile; room: RoomState | null; playing: boolean; paused: boolean; results: Results | null; round: RoundState | null; pops: Pop[]; award: Award | null; /** what your last life was worth, while you wait to come back */ life: number; board: boolean; /** goes up when someone joins or leaves */ cast: number; friends: Friend[]; myCode: string; next: Partial<Options> | null; earned: Earned | null; notice: string | null; feed: Feed[]; call: Call | null; settings: Settings; watching: number | null; ping: number; code: string | null; loading: number | null; broken: boolean };
+type State = { screen: Screen; conn: "none" | "connecting" | "on" | "down" | /** playing in another tab */ "moved"; online: number; profile: Profile; room: RoomState | null; playing: boolean; paused: boolean; results: Results | null; round: RoundState | null; pops: Pop[]; award: Award | null; /** what your last life was worth, while you wait to come back */ life: number; board: boolean; /** goes up when someone joins or leaves */ cast: number; friends: Friend[]; myCode: string; next: Partial<Options> | null; earned: Earned | null; notice: string | null; feed: Feed[]; call: Call | null; settings: Settings; watching: number | null; ping: number; code: string | null; loading: number | null; broken: boolean };
 
 /** Empty means: the same address the page came from. "none" builds a practice-only copy. */
 const SERVER = (import.meta as unknown as { env: Record<string, string | undefined> }).env.VITE_SERVER_URL ?? "";
@@ -106,7 +106,6 @@ class Game {
     ws.onmessage = (e) => { try { this.hear(JSON.parse(e.data)); } catch (err) { console.error(err); } };
     ws.onclose = (e) => {
       clearTimeout(slow); if (this.ws !== ws) return; this.ws = null; this.set({ conn: "down" });
-      if (e.code === 4001) return; // moved to another tab
       this.retry = window.setTimeout(() => this.connect(), Math.min(10000, 700 * 1.7 ** this.tries++) + Math.random() * 300);
     };
   }
@@ -144,7 +143,8 @@ class Game {
       }
       case "earned": if (m.earned) { this.set({ earned: m.earned, profile: m.profile }); if (m.earned.after > m.earned.before) setTimeout(() => sound.level(), 900); } else this.set({ profile: m.profile }); break;
       case "left": break;
-      case "no": this.say(m.why); if (this.state.screen === "room" && !this.state.room) this.go("play"); break;
+      case "no": if (m.moved) { const ws = this.ws; this.ws = null; clearTimeout(this.retry); clearInterval(this.pinger); ws?.close(); if (!this.local) this.quit(false); this.set({ conn: "moved" }); break; } // stay away until asked, or two tabs would take the seat from each other forever
+        this.say(m.why); if (this.state.screen === "room" && !this.state.room) this.go("play"); break;
     }
   }
   private ping() { clearInterval(this.pinger); const f = () => this.ws?.readyState === 1 && this.ws.send(JSON.stringify({ t: "ping", c: performance.now() } satisfies ToServer)); f(); setTimeout(f, 250); setTimeout(f, 500); this.pinger = window.setInterval(f, 2000); }
