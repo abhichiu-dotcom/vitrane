@@ -1,13 +1,11 @@
 import { createRoot } from "react-dom/client";
-import "@fontsource/big-shoulders-display/600.css";
-import "@fontsource/big-shoulders-display/800.css";
-import "@fontsource-variable/albert-sans";
+import "@fontsource-variable/saira/wdth.css";
 import "./ui/style.css";
 import { game } from "./game/game.ts";
 import { App } from "./ui/App.tsx";
 import { listen } from "./game/input.ts";
 
-const root = createRoot(document.getElementById("root")!);
-try { game.start(document.getElementById("lake") as HTMLCanvasElement); listen(); root.render(<App />); }
-catch (e) { console.error(e); root.render(<div className="fatal"><h1>Vitrane needs WebGL 2</h1><p>Your browser couldn't start 3D graphics. Turn on hardware acceleration in its settings, or try the latest Chrome, Edge, Firefox or Safari.</p></div>); }
+const root = createRoot(document.getElementById("root")!), gl = document.createElement("canvas").getContext("webgl2");
+if (!gl) root.render(<div className="fatal"><h1>Vitrane needs WebGL 2</h1><p>Your browser couldn't start 3D graphics. Turn on hardware acceleration in its settings, or try the latest Chrome, Edge, Firefox or Safari.</p></div>);
+else { gl.getExtension("WEBGL_lose_context")?.loseContext(); root.render(<App />); listen(); void game.start(document.getElementById("lake") as HTMLCanvasElement); }
 if (new URLSearchParams(location.search).has("debug")) (window as unknown as { game: typeof game }).game = game;
