@@ -65,6 +65,24 @@ def sing():  # a wet finger on a glass rim, many at once: the sound of riding cl
     for f in (587.3, 590.1, 880.6, 1174.0, 1481, 1762, 2352, 3140):
         for c in (0, 1): am = .6 + .4 * np.sin(2 * np.pi * q(R.uniform(.5, 6)) * t + R.uniform(0, 6)); x[:, c] += np.sin(2 * np.pi * q(f + c * .6) * t + .3 * np.sin(2 * np.pi * q(6.2) * t)) * am * (587 / f) ** .9
     b = np.tile(noise(n, 0), 3); b = res(bp(b, 2000, 9000), 4200, 3, 8)[n:2 * n]; cr = (np.abs(np.tile(noise(n, 1), 1)) > 1.7) * 1.0; x += st(b * (.05 + .16 * lp(cr, 60))); x = loopwet(x, ROOM, .25); saveloop("sing", loud(x, .11), "112k")
+def core():  # the heart of the machine: a deep electric drive under the combustion, all rotor beat and low harmonics
+    d = 4.0; n = int(d * SR); t = np.arange(n) / SR; q = lambda f: round(f * d) / d; o = []
+    for c in (0, 1):
+        ph = 2 * np.pi * q(55 + .25 * c) * t; rot = np.sin(2 * np.pi * q(27.5) * t + c * .7); x = sum(np.sin(k * ph + 1.7 * rot * (.3 + .15 * k)) * a for k, a in ((1, 1), (2, .8), (3, .62), (4, .3), (5, .34), (7, .22), (9, .13), (12, .08))); x *= 1 + .32 * rot + .16 * np.sin(2 * np.pi * q(6.5) * t + c); o.append(res(res(np.tile(sat(x * .5, 2.2), 3), 190, 1.6, 7), 780 + 40 * c, 3.5, 7)[n:2 * n])
+    saveloop("core", loud(lp(np.stack(o, 1), 3400), .17), "112k")
+def surge():  # torque: only there while the bike is gathering speed
+    d = 3.0; n = int(d * SR); t = np.arange(n) / SR; q = lambda f: round(f * d) / d; o = []
+    for c in (0, 1): x = sum(np.sin(2 * np.pi * q(f + .33 * c) * t + 2.2 * np.sin(2 * np.pi * q(f * 1.5) * t)) * a for f, a in ((110, 1), (165, .7), (220.7, .6), (331, .3))); b = np.tile(noise(n, .4), 3); b = bp(b, 700, 4200)[n:2 * n]; o.append(np.roll(sat(x * .5 + b * .14, 1.8), c * 700) * (1 + .3 * np.sin(2 * np.pi * q(18) * t)))
+    saveloop("surge", loud(np.stack(o, 1), .13), "112k")
+def lean():  # leaning into a corner: tire on stone and the field around the wheels bending
+    d = 3.0; n = int(d * SR); t = np.arange(n) / SR; q = lambda f: round(f * d) / d; b = np.tile(noise(n, .5), 3); g = 1 + .5 * np.sin(2 * np.pi * q(23) * t) + .3 * np.sin(2 * np.pi * q(37) * t); r = res(bp(b, 300, 3600), 940, 2.4, 9)[n:2 * n] * g; x = np.stack([r, np.roll(r, 1500)], 1)
+    for c in (0, 1): x[:, c] += .55 * np.sin(2 * np.pi * q(164.8 + .5 * c) * t + 1.4 * np.sin(2 * np.pi * q(82.4) * t)) + .3 * np.sin(2 * np.pi * q(247.2) * t + 2 * np.sin(2 * np.pi * q(5) * t))
+    saveloop("lean", loud(x, .12), "112k")
+def hum():  # a standing wall of light, heard from close by
+    d = 5.0; n = int(d * SR); t = np.arange(n) / SR; q = lambda f: round(f * d) / d; x = np.zeros((n, 2))
+    for f, a in ((82.4, 1), (123.6, .7), (164.8, .6), (247.2, .35), (329.6, .28), (494, .2), (988, .08), (1483, .05)):
+        for c in (0, 1): x[:, c] += a * np.sin(2 * np.pi * q(f * (1 + .0018 * c)) * t + R.uniform(0, 6)) * (1 + .4 * np.sin(2 * np.pi * q(R.uniform(.4, 3)) * t + c))
+    cr = lp((np.abs(noise(n, 0)) > 3.1) * 1.0, 5200) * 9; x += np.stack([hp(cr, 1200), np.roll(hp(cr, 1200), 777)], 1) * .5; saveloop("hum", loud(sat(x * .4, 1.8), .11), "112k")
 # ---------- impacts ----------
 def modal(freqs, decays, amps, d): t = T(d); return sum(a * np.sin(2 * np.pi * f * t + R.uniform(0, 6)) * np.exp(-t * 6.9 / k) for f, k, a in zip(freqs, decays, amps))
 def shard(f, k): r = np.array([1, 2.32, 4.25, 6.63]) * f; r = r[r < 17000]; return modal(r, k * np.array([1, .6, .35, .2])[:len(r)], np.array([1, .6, .4, .3])[:len(r)], min(k * 1.2, 1.2)) * np.minimum(1, np.exp(-T(min(k * 1.2, 1.2)) * 2) + .0)
@@ -87,16 +105,16 @@ def oneshots():
     d = .7; t = T(d); x = np.sin(2 * np.pi * np.cumsum(300 + 1500 * (t / d) ** 2) / SR) * .4 + bp(noise(len(t), 0), 2500, 8000) * .12; x *= np.minimum(t / .5, 1) ** 2 * np.minimum((d - t) / .04, 1); save("arm", norm(wet(x + modal([1760, 2640, 5280], [.4, .3, .2], [.3, .2, .1], d), ROOM, .3), .7), "96k")
     x = wet(modal([659.3, 1318.5, 1977.8, 3520], [.9, .6, .4, .2], [1, .5, .3, .12], 1.0) * .6, HALL, .35); save("ready", norm(x[:int(1.8 * SR)], .5), "96k")
     t = T(.22); save("empty", norm(sat(np.sin(2 * np.pi * 92 * t) * np.exp(-t * 22), 3) + bp(noise(len(t)), 300, 1800) * np.exp(-t * 60) * .12, .6), "96k")
-    for nm, f, k in (("tick", 220, .55), ("go", 440, 1.0)):
+    for nm, f, k in (("tick", 329.63, .55), ("go", 659.26, 1.0)):
         d = 1.6 if nm == "go" else .9; o = np.zeros((int(d * SR), 2)); put(o, boom(d, 130, 44 if nm == "go" else 60, 4 if nm == "go" else 9, 2.4), 0, .9); put(o, modal(np.array([1, 2, 3.01, 5.4]) * f, [.9 * k, .7 * k, .4, .2], [1, .55, .3, .12], d), 0, .35); put(o, hp(noise(int(.05 * SR)), 3500) * np.exp(-T(.05) * 90), 0, .3)
-        if nm == "go": put(o, sweep_lp(sup(np.full(len(T(d)), 73.4), len(T(d))) + sup(np.full(len(T(d)), 110.), len(T(d))) * .8, 3800 * np.exp(-T(d) * 3) + 200, 1.2) * np.exp(-T(d) * 2.4)[:, None], 0, .6)
+        if nm == "go": put(o, sweep_lp(sup(np.full(len(T(d)), 82.4), len(T(d))) + sup(np.full(len(T(d)), 123.6), len(T(d))) * .8, 3800 * np.exp(-T(d) * 3) + 200, 1.2) * np.exp(-T(d) * 2.4)[:, None], 0, .6)
         save(nm, norm(wet(o, HALL, .32)[:int((d + 1.2) * SR)]))
     t = T(.12); save("tap", norm(wet(np.sin(2 * np.pi * np.cumsum(900 * np.exp(-t * 20) + 320) / SR) * np.exp(-t * 55) + hp(noise(len(t)), 5000) * np.exp(-t * 220) * .25, ROOM, .10), .42), "96k")
-    t = T(.9); o = np.zeros((len(t), 2)); put(o, boom(.6, 120, 55, 9, 1.6), 0, .5); put(o, modal([293.7, 440, 587.3, 1174.7], [.8, .7, .6, .3], [.6, .6, .5, .2], .9), .01, .5); put(o, bp(noise(int(.3 * SR), .3), 800, 6000) * np.exp(-T(.3) * 14), 0, .15); save("pick", norm(wet(o, HALL, .28)[:int(1.8 * SR)], .7))
-    def stab(notes, d, cut, g=1.0): t = T(d); x = sum(sup(np.full(len(t), 440 * 2 ** ((n - 69) / 12)), len(t)) for n in notes); return sweep_lp(x, cut * np.exp(-t * 1.1) + 240, .9) * adsr(len(t), .02, 1.2, .5, d * .5)[:, None] * g / len(notes) ** .5
-    o = np.zeros((int(5.2 * SR), 2)); [put(o, stab(n, 3.6 if i == 2 else 1.1, 5200), a, .5) for i, (a, n) in enumerate(((0, (50, 57, 62, 65)), (.42, (53, 60, 65, 69)), (.84, (50, 57, 66, 69, 74))))]; [put(o, boom(1.4, 120, 40, 4, 2.2), a, .7) for a in (0, .42, .84)]; [put(o, st(shard(f, .8), p), .84 + i * .09, .12) for i, (f, p) in enumerate(((1174.7, -.5), (1480, .5), (1760, -.3), (2349, .4), (2960, 0)))]; save("win", norm(sat(wet(o, HALL, .35)[:int(6 * SR)], 1.4), .85))
-    o = np.zeros((int(4 * SR), 2)); [put(o, stab(n, 1.8, 1500), a, .5) for a, n in ((0, (50, 57, 60)), (.7, (46, 53, 58)))]; put(o, boom(2.0, 90, 30, 2.4, 2), 0, .8); save("lose", norm(wet(o, HUGE, .35)[:int(5 * SR)] * np.minimum(1, np.linspace(6, 0, int(5 * SR)))[:, None], .75))
-    o = np.zeros((int(2.4 * SR), 2)); [put(o, modal(np.array([1, 2, 3.0, 4.2]) * f, [1.1, .8, .5, .3], [1, .4, .25, .1], 1.4), i * .085, .4) for i, f in enumerate((440, 587.3, 740, 880, 1174.7))]; save("level", norm(wet(o, HALL, .4)[:int(3.2 * SR)], .7))
+    t = T(.05); save("over", norm(wet((np.sin(2 * np.pi * 1318 * t) + .4 * np.sin(2 * np.pi * 2637 * t)) * np.exp(-t * 130), ROOM, .08), .16), "96k")
+    for nm, a, z in (("open", 220, 900), ("close", 800, 200)): d = .42; t = T(d); u = t / d; w = np.stack([sweep_lp(noise(len(t), .4), a * (z / a) ** u * 2.2, 2.6) for _ in (0, 1)], 1) * (np.sin(np.pi * np.minimum(u * 1.15, 1)) ** 1.6)[:, None] * .35; tn = np.sin(2 * np.pi * np.cumsum(np.where(u < .5, 329.6, 493.9) if nm == "open" else np.where(u < .5, 493.9, 329.6)) / SR) * np.exp(-((t % .21) * 16)) * .12 * (1 - u); save(nm, norm(wet(w + st(tn), ROOM, .22), .34), "96k")
+    t = T(1.4); o = np.zeros((len(t), 2)); put(o, boom(1.3, 210, 41, 3.6, 2.4), 0, .8); put(o, modal([659.3, 987.8, 1318.5, 1975.5], [.9, .7, .5, .3], [.7, .5, .4, .2], 1.2), .01, .32); put(o, hp(noise(int(.09 * SR)), 2500) * np.exp(-T(.09) * 60), 0, .3); save("kill", norm(wet(o, HALL, .3)[:int(2.4 * SR)], .8), "112k")  # someone met your glass
+    t = T(.9); o = np.zeros((len(t), 2)); put(o, boom(.6, 120, 55, 9, 1.6), 0, .5); put(o, modal([329.6, 493.9, 659.3, 1318.5], [.8, .7, .6, .3], [.6, .6, .5, .2], .9), .01, .5); put(o, bp(noise(int(.3 * SR), .3), 800, 6000) * np.exp(-T(.3) * 14), 0, .15); save("pick", norm(wet(o, HALL, .28)[:int(1.8 * SR)], .7))
+    o = np.zeros((int(2.4 * SR), 2)); [put(o, modal(np.array([1, 2, 3.0, 4.2]) * f, [1.1, .8, .5, .3], [1, .4, .25, .1], 1.4), i * .085, .4) for i, f in enumerate((493.9, 659.3, 830.6, 987.8, 1318.5))]; save("level", norm(wet(o, HALL, .4)[:int(3.2 * SR)], .7))
     t = T(1.6); x = np.stack([bp(noise(len(t), .6), 200, 2600) for _ in (0, 1)], 1) * (np.exp(-((t - .8) / .28) ** 2))[:, None]; save("pass", norm(x * .5 + st(np.sin(2 * np.pi * np.cumsum(150 - 60 * np.tanh((t - .8) * 6)) / SR) * np.exp(-((t - .8) / .3) ** 2)) * .4, .7), "96k")
 # ---------- places ----------
 def ambience(name, seed, root, bright):
@@ -106,5 +124,5 @@ def ambience(name, seed, root, bright):
     e = np.zeros((n, 2)); [putw(e, st(clang(2.6, R.uniform(60, 190)) * np.minimum(T(2.6) / .02, 1), R.uniform(-.9, .9)), R.uniform(0, d), R.uniform(.03, .11)) for _ in range(9)]; [putw(e, st(modal(np.array([1, 2.7, 5.1]) * R.uniform(500, 1500), [2.4, 1.2, .6], [1, .4, .2], 2.6) * np.minimum(T(2.6) / .3, 1), R.uniform(-.8, .8)), R.uniform(0, d), .018) for _ in range(7)]
     saveloop(name, loud(loopwet(o, HALL, .12) + loopwet(e, HUGE, 1.1), .075), "96k")
 if __name__ == "__main__":
-    engine("eng_low", 44, bright=.22, growl=1.2); engine("eng_mid", 72, bright=.5, uneven=(1, .82, .95, .78)); engine("eng_high", 118, bright=.85, uneven=(1, .9, .96, .88), growl=.9); whine(); roar(); wind(); sing()
+    engine("eng_low", 44, bright=.22, growl=1.2); engine("eng_mid", 72, bright=.5, uneven=(1, .82, .95, .78)); engine("eng_high", 118, bright=.85, uneven=(1, .9, .96, .88), growl=.9); whine(); roar(); wind(); sing(); core(); surge(); lean(); hum()
     [crash(i) for i in range(3)]; [pierce(i) for i in range(2)]; [turn(i) for i in range(3)]; oneshots(); ambience("amb_saltmirror", 5, 55, 1.0); ambience("amb_colonnade", 6, 41.2, .7); ambience("amb_undertow", 7, 49, 1.5)
