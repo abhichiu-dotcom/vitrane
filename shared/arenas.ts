@@ -5,7 +5,8 @@ export type Arena = {
   /** half the width, and how much of each corner is cut off (2 = a square, 1.5 = an octagon) */
   half: number; cut: number;
   blocks: Block[];
-  sky: { top: string; mid: string; low: string; glow: string; fog: string; floor: string; inlay: string; lamp: string };
+  /** rib: which colossal structure stands around it. key: the main light (color, compass bearing, height, strength). wet: how much water lies on the floor. */
+  sky: { rib: 0 | 1 | 2; ribs: number; key: [string, number, number, number]; fill: [string, number]; lamp: string; floor: string; wet: number; gain: number; fog: number; thumb: [string, string, string] };
 };
 
 const ring = (n: number, r: number, w: number, h: number, turn = 0): Block[] =>
@@ -13,19 +14,19 @@ const ring = (n: number, r: number, w: number, h: number, turn = 0): Block[] =>
 
 export const arenas: Arena[] = [
   {
-    id: "saltmirror", name: "Saltmirror", line: "An open salt lake at dusk, ringed by glassworks.",
+    id: "saltmirror", name: "Saltmirror", line: "An open basin at last light, under a ring of ribs.",
     half: 120, cut: 1.5, blocks: ring(4, 52, 7, 13, Math.PI / 4),
-    sky: { top: "#160b26", mid: "#5b2145", low: "#e8703a", glow: "#ffb067", fog: "#38162f", floor: "#120a18", inlay: "#c98a5a", lamp: "#ff9a4d" },
+    sky: { rib: 0, ribs: 14, key: ["#ffc79c", 20, 19, 2.2], fill: ["#5f86c9", 0.85], lamp: "#ffb469", floor: "#33363d", wet: 0.62, gain: 1.15, fog: 0.0026, thumb: ["#141d33", "#b8643a", "#1b1a1f"] },
   },
   {
-    id: "colonnade", name: "The Colonnade", line: "Close quarters between sixteen pillars.",
+    id: "colonnade", name: "The Colonnade", line: "Close quarters between sixteen piers, by moonlight.",
     half: 104, cut: 2, blocks: [-66, -22, 22, 66].flatMap((x) => [-66, -22, 22, 66].map((z) => ({ x, z, w: 6, d: 6, h: 20 }))),
-    sky: { top: "#07131a", mid: "#123a3a", low: "#4f8a68", glow: "#c8e08a", fog: "#0c2426", floor: "#07110f", inlay: "#8fae74", lamp: "#d9ec8e" },
+    sky: { rib: 1, ribs: 16, key: ["#bfe6d8", -35, 40, 2.1], fill: ["#5f8f8a", 0.4], lamp: "#d8ffe9", floor: "#353a39", wet: 0.72, gain: 1.35, fog: 0.0032, thumb: ["#0c1c1f", "#5d8f86", "#121a1a"] },
   },
   {
-    id: "undertow", name: "Undertow", line: "Two long breakwaters split the lake in three.",
+    id: "undertow", name: "Undertow", line: "Two long breakwaters split the basin below the dam.",
     half: 124, cut: 1.6, blocks: [{ x: -40, z: 0, w: 5, d: 96, h: 7 }, { x: 40, z: 0, w: 5, d: 96, h: 7 }, { x: 0, z: 74, w: 34, d: 5, h: 7 }, { x: 0, z: -74, w: 34, d: 5, h: 7 }],
-    sky: { top: "#100817", mid: "#3b1230", low: "#b8304a", glow: "#ff8f9c", fog: "#2a0d22", floor: "#0f0711", inlay: "#c25a6c", lamp: "#ff7d8d" },
+    sky: { rib: 2, ribs: 12, key: ["#ffb3a0", 165, 21, 2.6], fill: ["#6f86c4", 1.1], lamp: "#ffc79a", floor: "#363a43", wet: 0.55, gain: 1.45, fog: 0.0029, thumb: ["#1c0f1d", "#a8392f", "#1a1216"] },
   },
 ];
 export const arenaById = (id: string) => arenas.find((a) => a.id === id) ?? arenas[0];
