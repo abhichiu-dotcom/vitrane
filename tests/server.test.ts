@@ -28,7 +28,7 @@ test("new players can't start with locked looks", async () => { const a = new P(
 
 test("two strangers are matched together and see the same match", async () => {
   const a = new P("Ada"), b = new P("Bo"); await a.wait("hello"); await b.wait("hello");
-  a.say({ t: "play", mode: "ffa" }); await a.wait("room"); b.say({ t: "play", mode: "ffa" }); await b.wait("room");
+  a.say({ t: "play", mode: "classic" }); await a.wait("room"); b.say({ t: "play", mode: "classic" }); await b.wait("room");
   assert.equal(a.last("room").code, b.last("room").code);
   await b.wait("room", (m) => m.seats.length === 2); a.say({ t: "ready", v: true }); b.say({ t: "ready", v: true });
   const ga = await a.wait("go"), gb = await b.wait("go"); assert.deepEqual(ga.riders, gb.riders); assert.equal(ga.riders.length, 6);
@@ -38,7 +38,7 @@ test("two strangers are matched together and see the same match", async () => {
 
 test("a private room: code, host rules, a turn, a crash, results and XP", async () => {
   const a = new P("Host"), b = new P("Guest"); await a.wait("hello"); await b.wait("hello");
-  a.say({ t: "create", opts: { bots: 0, mode: "ffa" } }); const code = (await a.wait("room")).code; assert.match(code, /^[A-Z]{4}$/);
+  a.say({ t: "create", opts: { bots: 0, mode: "classic", rounds: 1 } }); const code = (await a.wait("room")).code; assert.match(code, /^[A-Z]{4}$/);
   b.say({ t: "join", code: "zzzz" }); await b.wait("no"); b.say({ t: "join", code: code.toLowerCase() }); await b.wait("room");
   b.say({ t: "start" }); await new Promise((r) => setTimeout(r, 200)); assert.equal(a.last("room").phase, "lobby", "only the host can start");
   a.say({ t: "start" }); await a.wait("go"); await a.wait("room", (m) => m.phase === "live");
@@ -46,7 +46,7 @@ test("a private room: code, host rules, a turn, a crash, results and XP", async 
   a.say({ t: "in", k: 1e9, s: 1, b: false, d: false }); a.say({ t: "in", k: "x", s: "y" }); const s = await a.wait("s", (m) => { const r = m.r.find((x) => x[0] === me); return !!r && yaw - r[3] > 1; });
   assert.ok(s.k - first.k < 130, "a made-up tick can't hold a turn back for long"); assert.ok(b.last("s").e || true); await b.wait("s", (m) => !!m.e?.some((e) => e[0] === "p" && e[1] === me));
   const end = await a.wait("end", () => true, 15000); assert.equal(end.placings.length, 2);
-  const x = await a.wait("earned"); assert.ok(x.earned!.total >= 20); assert.equal(x.profile.matches, 1);
+  const x = await a.wait("earned"); assert.ok(x.earned!.total >= 10); assert.equal(x.earned!.points, null, "private matches stay off the boards"); assert.equal(x.profile.matches, 1);
   const top: any = await (await fetch(`http://localhost:${PORT}/api/leaderboard?by=xp`)).json(); assert.ok(top.length >= 2); assert.ok(!JSON.stringify(top).includes("token"));
   a.ws.close(); b.ws.close();
 });
@@ -61,10 +61,22 @@ test("losing the connection keeps your seat, and your progress is yours alone", 
   back.ws.close(); b.ws.close(); thief.ws.close();
 });
 
+test("arcade online: respawns, live scores, dropping in, and what is saved", async () => {
+  const a = new P("Ann"), b = new P("Ben"); const ha = await a.wait("hello"), hb = await b.wait("hello"); assert.notEqual(ha.code, hb.code);
+  a.say({ t: "play", mode: "arcade" }); await a.wait("room"); a.say({ t: "ready", v: true }); await a.wait("room", (m) => m.phase === "live", 16000); await new Promise((r) => setTimeout(r, 3000));
+  b.say({ t: "play", mode: "arcade" }); const rb = await b.wait("room"); assert.equal(rb.code, a.last("room").code, "joins the running match"); const go = await b.wait("go"); assert.equal(go.riders.length, 6); assert.ok(go.end! > 0); const back = await b.wait("s", (m) => !!m.e?.some((e) => e[0] === "s" && e[1] === rb.you), 9000); const e = back.e!.find((x) => x[0] === "s" && x[1] === rb.you)! as any; assert.ok(back.r.find((r) => r[0] === rb.you)![10] & 8, "protected"); assert.ok(Math.abs(e[3]) < 124);
+  await a.wait("s", (m) => !!m.e?.some((x) => x[0] === "s" && x[1] === a.last("room").you), 60000); await a.wait("s", (m) => !!m.c?.length, 60000);
+  a.say({ t: "score", points: 1e6 }); a.say({ t: "earned", xp: 1e6 }); // nobody listens to these
+  b.say({ t: "friend", seat: a.last("room").you, v: true }); const f = await b.wait("friends", (m) => m.friends.length === 1); assert.equal(f.friends[0].code, ha.code); assert.equal(f.friends[0].online, true); b.say({ t: "friend", code: "ZZZZZZ", v: true }); await b.wait("no");
+  b.say({ t: "leave" }); await b.wait("left"); await new Promise((r) => setTimeout(r, 300)); const c = new P("Ben", b.token); b.ws.close(); const again = await c.wait("hello"); assert.equal(again.profile.losses, 1); assert.equal(again.profile.xp, 0); assert.equal(again.code, hb.code);
+  const mine: any = await (await fetch(`http://localhost:${PORT}/api/friends?by=xp`, { headers: { "x-token": b.token } })).json(); assert.ok(Array.isArray(mine)); assert.equal((await fetch(`http://localhost:${PORT}/api/friends`)).status, 401); for (const span of ["day", "week", "all", "x"]) assert.ok(Array.isArray(await (await fetch(`http://localhost:${PORT}/api/leaderboard?by=points&span=${span}`)).json()));
+  a.ws.close(); c.ws.close();
+});
+
 test("junk messages don't hurt anything", async () => {
   const a = new P("Junk"); await a.wait("hello");
-  for (const m of ["{", "null", "[]", '{"t":5}', '{"t":"opts"}', '{"t":"in","s":9e99,"k":-4}', '{"t":"create","opts":{"bots":1e9,"arena":"../../x"}}']) a.ws.send(m);
-  const r = await a.wait("room"); assert.ok(r.opts.bots <= 7); assert.equal(r.opts.arena, "saltmirror");
+  for (const m of ["{", "null", "[]", '{"t":5}', '{"t":"opts"}', '{"t":"in","s":9e99,"k":-4}', '{"t":"create","opts":{"bots":1e9,"minutes":1e9,"rounds":-3,"mode":"__proto__","arena":"../../x"}}']) a.ws.send(m); a.say({ t: "friend", seat: 99, v: true }); a.say({ t: "friend", code: { a: 1 }, v: true }); a.say({ t: "lobby" });
+  const r = await a.wait("room"); assert.ok(r.opts.bots <= 7); assert.equal(r.opts.minutes, 5); assert.equal(r.opts.rounds, 3); assert.equal(r.opts.mode, "classic"); assert.equal(r.opts.arena, "saltmirror");
   for (let i = 0; i < 150; i++) a.ws.send('{"t":"ping","c":1}'); await new Promise((r) => setTimeout(r, 300)); assert.ok(a.got.filter((m) => m.t === "pong").length < 80, "floods are cut off");
   assert.equal((await (await fetch(`http://localhost:${PORT}/api/health`)).json() as any).ok, true); assert.equal((await fetch(`http://localhost:${PORT}/..%2f..%2fetc/passwd`)).headers.get("content-type")?.includes("text/plain"), false); a.ws.close();
 });

@@ -7,9 +7,10 @@ import { DT, HEAT, SHRINK, SPEED, turnRate } from "../shared/config.ts";
 import { Field, between, type Pt } from "../shared/trail.ts";
 
 const open = { ...arenas[0], blocks: [] }, Q = Math.PI / 2;
-const make = (n = 2, teams = false) => new Sim(open, Array.from({ length: n }, (_, i) => ({ id: i, team: i % 2, bot: true })), teams);
+const make = (n = 2, teams = false) => new Sim(open, Array.from({ length: n }, (_, i) => ({ id: i, team: i % 2, bot: true })), { sides: teams ? 2 : 0 });
+let trails = 0;
 /** Puts a rider somewhere with a fresh trail. */
-const place = (s: Sim, id: number, x: number, z: number, yaw: number) => { const r = s.rider(id)!; s.field.drop(id); Object.assign(r, { x, z, yaw, w: 0, bar: 0, along: 0 }); r.trail = s.field.start(id, [x, z, yaw, 0]); return r; };
+const place = (s: Sim, id: number, x: number, z: number, yaw: number) => { const r = s.rider(id)!; s.field.dropAll(id); Object.assign(r, { x, z, yaw, w: 0, bar: 0, along: 0 }); r.trail = s.field.start(1000 + ++trails, id, [x, z, yaw, 0]); return r; };
 /** A straight wall that belongs to rider id, who is parked far away. */
 const wall = (s: Sim, id: number, x0: number, z0: number, x1: number, z1: number) => { const r = place(s, id, x0, z0, Math.atan2(x1 - x0, z1 - z0)), len = Math.hypot(x1 - x0, z1 - z0), n = Math.ceil(len / 10); for (let i = 1; i <= n; i++) s.field.lay(r.trail, [x0 + (x1 - x0) * i / n, z0 + (z1 - z0) * i / n, r.yaw, len * i / n]); r.trail.tail = []; r.alive = false; return r; };
 const steps = (s: Sim, n: number, each?: () => void) => { for (let i = 0; i < n; i++) { s.step(); each?.(); } };
@@ -40,14 +41,14 @@ test("the trail is the path: every point the bike passed lies on the drawn curve
 test("bikes never stop", () => { const s = make(); s.input(0, 0, false, true); steps(s, 60); assert.ok(s.rider(0)!.speed >= SPEED.slow - 0.1); });
 test("the edge ends your ride", () => { const s = make(); place(s, 0, 0, 100, 0); steps(s, 60); assert.equal(s.rider(0)!.alive, false); assert.equal(s.events.find((e) => e[0] === "o")![3], "edge"); });
 test("cut corners are walls too", () => { const s = make(); place(s, 0, 70, 50, Math.PI / 4); steps(s, 90); const r = s.rider(0)!; assert.equal(r.alive, false); assert.ok(r.x + r.z < 181); });
-test("another rider's glass ends your ride and pays them", () => {
+test("another rider's glass ends your ride", () => {
   const s = make(3), k = wall(s, 1, 0, -40, 0, 40); k.heat = 20; place(s, 0, -30, 0, Q); steps(s, 60);
-  const o = s.events.find((e) => e[0] === "o" && e[1] === 0)!; assert.equal(o[2], 1); assert.equal(o[3], "wall"); assert.equal(k.kills, 1); assert.equal(k.heat, 20 + HEAT.kill);
+  const o = s.events.find((e) => e[0] === "o" && e[1] === 0)!; assert.equal(o[2], 1); assert.equal(o[3], "wall"); assert.deepEqual(s.outs.map((x) => [x.id, x.by]), [[0, 1]]); assert.equal(k.heat, 20);
 });
 test("a full circle meets your own glass", () => { const s = make(); place(s, 0, 0, 0, 0); s.input(0, 1, false, false); steps(s, 240); assert.equal(s.events.find((e) => e[0] === "o" && e[1] === 0)![3], "own"); });
 test("nobody passes through thin glass, at any speed or angle, straight or curved", () => {
   for (let k = 0; k < 300; k++) {
-    const s = make(3), w = place(s, 1, 0, 0, 0), a = Math.random() * 6.28, R = 25; let p: Pt = [R, 0, Math.PI, 0]; w.trail = (s.field.drop(1), s.field.start(1, p)); for (let i = 1; i <= 74; i++) { const t = i * 0.085; p = [Math.cos(t) * R, -Math.sin(t) * R, Math.PI + t, t * R]; s.field.lay(w.trail, p); } w.trail.tail = []; w.alive = false; // a ring of glass
+    const s = make(3), w = place(s, 1, 0, 0, 0), a = Math.random() * 6.28, R = 25; let p: Pt = [R, 0, Math.PI, 0]; w.trail = (s.field.dropAll(1), s.field.start(9999, 1, p)); for (let i = 1; i <= 74; i++) { const t = i * 0.085; p = [Math.cos(t) * R, -Math.sin(t) * R, Math.PI + t, t * R]; s.field.lay(w.trail, p); } w.trail.tail = []; w.alive = false; // a ring of glass
     const r = place(s, 0, Math.random() * 6, Math.random() * 6, a); r.speed = 24 + Math.random() * 43; r.heat = 100; s.input(0, 0, k % 2 === 0, false); steps(s, 120); assert.equal(r.alive, false, `escaped at ${r.x}, ${r.z}`); assert.ok(Math.abs(Math.hypot(r.x, r.z) - R) < 0.3);
   }
 });
@@ -62,7 +63,7 @@ test("riding close to glass fills heat and adds speed", () => {
 test("hands off beside a wall, the bike lines up with it; steering always wins", () => {
   for (const x of [2.5, -2.5]) { const s = make(3); wall(s, 1, x, -110, x, 110); const r = place(s, 0, 0, -90, Math.sign(x) * 0.13); steps(s, 170); assert.ok(r.alive, "skims along"); assert.ok(Math.abs(r.x) < 2.35); const t = place(s, 0, 0, -90, 0); t.alive = true; s.input(0, -Math.sign(x), false, false); steps(s, 60); assert.equal(t.alive, false); }
 });
-test("a crash clears that rider's glass", () => { const s = make(3); place(s, 0, 0, 100, 0); steps(s, 60); assert.equal(s.field.trails.has(0), false); assert.equal([...s.field.all()].some((q) => q.owner === 0), false); });
+test("a crash clears that rider's glass", () => { const s = make(3); place(s, 0, 0, 100, 0); steps(s, 60); assert.equal([...s.field.trails.values()].some((t) => t.owner === 0), false); assert.equal([...s.field.all()].some((q) => q.owner === 0), false); });
 test("controls count from the tick they were made for, and never from the past", () => {
   const run = (sent: number, k: number) => { const s = make(), r = place(s, 0, 0, -60, 0); steps(s, sent); s.input(0, 1, false, false, k); steps(s, 60 - sent); return r.yaw; };
   assert.equal(run(10, 20), run(19, 20)); assert.ok(run(30, 20) > run(20, 20)); assert.equal(run(30, 5), run(30, 31)); assert.equal(run(10, NaN), run(10, 0));
@@ -72,7 +73,7 @@ test("the arena closes in", () => { const s = make(); s.tick = (SHRINK.start + 1
 test("teams: the last team standing wins", () => { const s = make(4, true); s.remove(1); assert.equal(s.winner(), null); s.remove(3); assert.equal(s.winner(), 0); });
 test("once it is decided, the winner can't lose by clipping a wall", () => { const s = make(); place(s, 0, 0, 95, 0); s.remove(1); s.over = true; steps(s, 90); assert.equal(s.winner(), 0); assert.ok(s.rider(0)!.z < 120.5); });
 test("two riders meeting nose to nose both go out", () => { const s = make(); place(s, 0, -20, 0, Q); place(s, 1, 20, 0, -Q); steps(s, 60); assert.equal(s.winner(), -1); });
-test("looking along a ray finds what a ride along it would hit", () => { const f = new Field(open); assert.ok(Math.abs(f.look(0, 0, 0, 0, 0, 400) - (120 - 0.2)) < 0.01); assert.ok(turnRate(36) * DT < 0.05); });
+test("looking along a ray finds what a ride along it would hit", () => { const f = new Field(open); assert.ok(Math.abs(f.look(-1, 0, 0, 0, 0, 400) - (120 - 0.2)) < 0.01); assert.ok(turnRate(36) * DT < 0.05); });
 
 for (const arena of arenas) test(`bots play whole matches in ${arena.name}, better bots win more`, () => {
   const wins: Record<Skill, number> = { easy: 0, normal: 0, hard: 0 }, why: Record<string, number> = {}; let total = 0, cost = 0, steps = 0, busiest = 0, worst = 0; const N = Number(process.env.N ?? 60);
