@@ -1,0 +1,12 @@
+{
+  "about": "Which files play for each part of the game. To use a licensed track, drop the file next to this one and point a cue at it, for example \"race\": { \"files\": [\"mytrack\"], \"loop\": true, \"gain\": 0.8 }. A cue without bpm and bars plays from start to end and crossfades instead of switching on the bar. If you add a \"race\" cue it replaces intro, a, b, lift and final.",
+  "menu": { "files": ["menu"], "bpm": 96, "bars": 40, "loop": true },
+  "lobby": { "files": ["lobby"], "bpm": 128, "bars": 16, "loop": true },
+  "intro": { "files": ["intro"], "bpm": 128, "bars": 10, "go": 2 },
+  "a": { "files": ["a", "a_top"], "bpm": 128, "bars": 16, "loop": true },
+  "b": { "files": ["b", "b_top"], "bpm": 128, "bars": 16, "loop": true },
+  "lift": { "files": ["lift"], "bpm": 128, "bars": 1 },
+  "final": { "files": ["final", "final_top"], "bpm": 128, "bars": 16, "loop": true },
+  "victory": { "files": ["victory"], "bpm": 128, "bars": 8 },
+  "defeat": { "files": ["defeat"], "bpm": 96, "bars": 4 }
+}
