@@ -9,11 +9,13 @@ import { loadLocal, loadSettings, read, write, type Action, type Settings } from
 import { View } from "./view.ts";
 import { World } from "./world.ts";
 import type { Quality } from "./stage.ts";
+import { assets, load, sky } from "./assets.ts";
+import { arenas } from "../../shared/arenas.ts";
 
 export type Screen = "home" | "play" | "garage" | "boards" | "stats" | "settings" | "help" | "room";
 export type RoomState = { code: string; kind: Kind; phase: Phase; you: number; seats: Seat[]; opts: Options; startsAt: number | null };
 export type Feed = { key: number; text: { name: string; hex: string; you: boolean } | null; verb: string; other: { name: string; hex: string; you: boolean } | null };
-type State = { screen: Screen; conn: "none" | "connecting" | "on" | "down"; online: number; profile: Profile; room: RoomState | null; playing: boolean; paused: boolean; results: { winner: number; placings: Placing[]; until: number } | null; earned: Earned | null; notice: string | null; feed: Feed[]; settings: Settings; watching: number | null; ping: number; code: string | null };
+type State = { screen: Screen; conn: "none" | "connecting" | "on" | "down"; online: number; profile: Profile; room: RoomState | null; playing: boolean; paused: boolean; results: { winner: number; placings: Placing[]; until: number } | null; earned: Earned | null; notice: string | null; feed: Feed[]; settings: Settings; watching: number | null; ping: number; code: string | null; loading: number | null; broken: boolean };
 
 /** Empty means: the same address the page came from. "none" builds a practice-only copy. */
 const SERVER = (import.meta as unknown as { env: Record<string, string | undefined> }).env.VITE_SERVER_URL ?? "";
@@ -30,23 +32,27 @@ class Game {
 
   constructor() {
     const profile = loadLocal(), code = new URLSearchParams(location.search).get("room");
-    this.state = { screen: "home", conn: noServer ? "none" : "connecting", online: 0, profile, room: null, playing: false, paused: false, results: null, earned: null, notice: null, feed: [], settings: loadSettings(), watching: null, ping: 0, code: code ? code.toUpperCase().slice(0, 4) : null };
+    this.state = { screen: "home", conn: noServer ? "none" : "connecting", online: 0, profile, room: null, playing: false, paused: false, results: null, earned: null, notice: null, feed: [], settings: loadSettings(), watching: null, ping: 0, code: code ? code.toUpperCase().slice(0, 4) : null, loading: 0, broken: false };
   }
   set(p: Partial<State>) { this.state = { ...this.state, ...p }; this.listeners.forEach((f) => f()); }
   subscribe = (f: () => void) => { this.listeners.add(f); return () => void this.listeners.delete(f); };
 
-  start(canvas: HTMLCanvasElement) {
-    if (this.view) return;
+  private begun = false; small = false;
+  async start(canvas: HTMLCanvasElement) {
+    if (this.begun) return; this.begun = true;
     const q = this.state.settings.quality, small = matchMedia("(pointer: coarse)").matches || (navigator.hardwareConcurrency ?? 8) <= 4;
     this.level = q === "auto" ? (small ? "medium" : "high") : q;
-    this.view = new View(canvas, this.level); this.view.showOff(this.state.profile.look); this.apply();
+    this.small = this.level === "low" || Math.min(screen.width, screen.height) < 700; sound.preload();
+    try { await load((loading) => this.set({ loading: Math.min(0.99, loading) }), arenas[0].id, this.small); await Promise.all(["300", "600"].map((w) => document.fonts?.load(`${w} 20px "Saira Variable"`))).catch(() => {}); this.view = new View(canvas, this.level); }
+    catch (e) { console.error(e); this.set({ broken: true }); return; }
+    setTimeout(() => this.set({ loading: null }), 60); for (const a of arenas.slice(1)) void sky(a.id, this.small).catch(() => {}); this.view.showOff(this.state.profile.look); this.apply();
     this.view.onOut = (r, by, cause) => {
       const a = this.view!.actors.get(r.id), b = by ? this.view!.actors.get(by.id) : null, me = this.world?.me?.id, side = (id: number, x: typeof a) => (x ? { name: x.name, hex: x.hex, you: id === me } : null);
       const f: Feed = { key: this.feedKey++, text: b ? side(by!.id, b) : side(r.id, a), verb: b ? "shattered" : cause === "own" ? "hit their own glass" : cause === "edge" ? "rode off the lake" : cause === "pillar" ? "hit the stone" : cause === "left" ? "left" : "crashed", other: b ? side(r.id, a) : null };
       if (!f.other && f.text?.you) f.verb = f.verb.replace("their", "your");
       this.set({ feed: [...this.state.feed.slice(-3), f] }); setTimeout(() => this.set({ feed: this.state.feed.filter((x) => x.key !== f.key) }), 5200);
     };
-    requestAnimationFrame(this.frame);
+    this.lastFrame = performance.now(); requestAnimationFrame(this.frame);
     if (!noServer) this.connect();
   }
   private apply() { const s = this.state.settings; sound.setVolume({ master: s.master, music: s.music, effects: s.effects }); if (this.view) { this.view.opts.shake = s.shake; this.view.opts.fov = s.fov; } }
@@ -94,7 +100,8 @@ class Game {
       case "go": {
         const me = this.state.room!.you, world = this.world = new World(m, me); world.rtt = this.local ? 0 : (this.rtts.length ? Math.min(...this.rtts) : 0.05);
         world.sendTurn = (side, at) => this.send({ t: "turn", s: side, at }); world.hold = this.held;
-        this.view?.begin(world, this.state.room!.seats); sound.setMood("ride"); this.set({ playing: true, results: null, earned: null, feed: [], watching: null, paused: false }); break;
+        const seats = this.state.room!.seats; this.view?.begin(world, seats);
+        if (!assets.sky.has(m.arena)) void sky(m.arena, this.small).then(() => { if (this.world === world) this.view?.stage.setLevel(this.view.stage.level); }); sound.setMood("ride"); this.set({ playing: true, results: null, earned: null, feed: [], watching: null, paused: false }); break;
       }
       case "s": w?.snapshot(m); break;
       case "end": {

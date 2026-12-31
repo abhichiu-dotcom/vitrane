@@ -6,7 +6,7 @@ export type Action = "left" | "right" | "boost" | "slow" | "break" | "back";
 export const actions: { id: Action; label: string }[] = [{ id: "left", label: "Turn left" }, { id: "right", label: "Turn right" }, { id: "boost", label: "Boost (hold)" }, { id: "slow", label: "Slow down (hold)" }, { id: "break", label: "Break through glass" }, { id: "back", label: "Look behind (hold)" }];
 export const defaultKeys: Record<Action, string[]> = { left: ["KeyA", "ArrowLeft"], right: ["KeyD", "ArrowRight"], boost: ["KeyW", "ArrowUp"], slow: ["KeyS", "ArrowDown"], break: ["Space", ""], back: ["KeyC", ""] };
 export type Settings = { quality: "auto" | Quality; master: number; music: number; effects: number; shake: number; fov: number; names: boolean; map: boolean; fps: boolean; keys: Record<Action, string[]> };
-export const defaults: Settings = { quality: "auto", master: 0.8, music: 0.5, effects: 0.8, shake: 1, fov: 66, names: true, map: true, fps: false, keys: defaultKeys };
+export const defaults: Settings = { quality: "auto", master: 0.8, music: 0.5, effects: 0.8, shake: 1, fov: 62, names: true, map: true, fps: false, keys: defaultKeys };
 
 export const read = <T,>(k: string): T | null => { try { return JSON.parse(localStorage.getItem("vitrane." + k) ?? "null"); } catch { return null; } };
 export const write = (k: string, v: unknown) => { try { localStorage.setItem("vitrane." + k, JSON.stringify(v)); } catch { /* nothing to do */ } };
