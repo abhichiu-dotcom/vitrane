@@ -116,6 +116,17 @@ def oneshots():
     t = T(.9); o = np.zeros((len(t), 2)); put(o, boom(.6, 120, 55, 9, 1.6), 0, .5); put(o, modal([329.6, 493.9, 659.3, 1318.5], [.8, .7, .6, .3], [.6, .6, .5, .2], .9), .01, .5); put(o, bp(noise(int(.3 * SR), .3), 800, 6000) * np.exp(-T(.3) * 14), 0, .15); save("pick", norm(wet(o, HALL, .28)[:int(1.8 * SR)], .7))
     o = np.zeros((int(2.4 * SR), 2)); [put(o, modal(np.array([1, 2, 3.0, 4.2]) * f, [1.1, .8, .5, .3], [1, .4, .25, .1], 1.4), i * .085, .4) for i, f in enumerate((493.9, 659.3, 830.6, 987.8, 1318.5))]; save("level", norm(wet(o, HALL, .4)[:int(3.2 * SR)], .7))
     t = T(1.6); x = np.stack([bp(noise(len(t), .6), 200, 2600) for _ in (0, 1)], 1) * (np.exp(-((t - .8) / .28) ** 2))[:, None]; save("pass", norm(x * .5 + st(np.sin(2 * np.pi * np.cumsum(150 - 60 * np.tanh((t - .8) * 6)) / SR) * np.exp(-((t - .8) / .3) ** 2)) * .4, .7), "96k")
+def rewards():
+    def stab(notes, d, cut, g=1.0): t = T(d); x = sum(sup(np.full(len(t), 440 * 2 ** ((n - 69) / 12)), len(t)) for n in notes); return sweep_lp(x, cut * np.exp(-t * 2.2) + 260, .9) * adsr(len(t), .006, .7, .35, d * .4)[:, None] * g / len(notes) ** .5
+    ping = lambda n, k=.7: modal(np.array([1, 2, 3.01, 4.2]) * 440 * 2 ** ((n - 69) / 12), [k, k * .7, k * .4, k * .2], [1, .45, .25, .1], k * 1.4)
+    t = T(.16); save("point", norm(wet(ping(88, .16)[:len(t)] * .7 + hp(noise(len(t)), 4000) * np.exp(-t * 160) * .1, ROOM, .12), .4), "96k")
+    for i, (runs, chord, d) in enumerate((((76, 83), (52, 59, 64, 67), 1.0), ((76, 79, 83, 88), (52, 59, 64, 67, 71), 1.4), ((76, 79, 83, 88, 91, 95), (40, 52, 59, 64, 66, 71), 2.0))):
+        o = np.zeros((int((d + .6) * SR), 2)); [put(o, st(ping(n, .5 + .1 * i), .5 * (-1) ** k), k * .065, .30) for k, n in enumerate(runs)]; at = len(runs) * .065; put(o, stab(chord, d, 3800 + 1600 * i), at, .55); put(o, boom(.6 + .5 * i, 150, 41, 7 - 2 * i, 2.2), at, .5 + .15 * i)
+        if i: put(o, bp(noise(int(d * SR), .2), 2500, 11000) * np.exp(-T(d) * 5), at, .06 * i)
+        save(f"award{i + 1}", norm(wet(o, HALL, .28)[:int((d + 1.3) * SR)] * np.minimum(1, np.linspace(8, 0, int((d + 1.3) * SR)))[:, None], .72 + .08 * i), "112k")
+    d = 1.5; t = T(d); u = np.minimum(t / .75, 1); w = np.stack([sweep_lp(noise(len(t), .3), 300 + 6500 * u ** 2, 2.4) for _ in (0, 1)], 1) * (u ** 1.6 * np.where(t < .75, 1, np.exp(-(t - .75) * 14)))[:, None] * .4; o = np.zeros((len(t), 2)); put(o, w, 0); g = sum((R.random(len(t)) < .0016 * np.minimum(u * 3, 1) * (t < .75)) * 1.0 for _ in (0, 1)); put(o, fftconvolve(g, shard(3400, .09))[:len(t)], 0, .22); put(o, boom(.7, 170, 52, 7, 2), .74, .7); put(o, stab((52, 59, 64, 71), .7, 4200), .74, .42); save("reborn", norm(wet(o, HALL, .22)[:int(2.2 * SR)], .8), "112k")
+    t = T(.35); save("unguard", norm(wet(np.sin(2 * np.pi * np.cumsum(988 - 900 * t) / SR) * np.exp(-t * 16) * .5 + hp(noise(len(t)), 3500) * np.exp(-t * 60) * .15, ROOM, .2), .4), "96k")
+    o = np.zeros((int(2.4 * SR), 2)); put(o, boom(1.8, 110, 41, 2.6, 2.2), 0, .8); put(o, st(clang(2.0, 164.8), 0), 0, .22); put(o, stab((52, 59, 64, 66), 1.8, 3000), .02, .5); save("round", norm(wet(o, HUGE, .3)[:int(3.4 * SR)] * np.minimum(1, np.linspace(6, 0, int(3.4 * SR)))[:, None], .8), "112k")
 # ---------- places ----------
 def ambience(name, seed, root, bright):
     global R; R = np.random.default_rng(seed); d = 24.0; n = int(d * SR); t = np.arange(n) / SR; q = lambda f: round(f * d) / d; o = np.zeros((n, 2))
@@ -125,4 +136,4 @@ def ambience(name, seed, root, bright):
     saveloop(name, loud(loopwet(o, HALL, .12) + loopwet(e, HUGE, 1.1), .075), "96k")
 if __name__ == "__main__":
     engine("eng_low", 44, bright=.22, growl=1.2); engine("eng_mid", 72, bright=.5, uneven=(1, .82, .95, .78)); engine("eng_high", 118, bright=.85, uneven=(1, .9, .96, .88), growl=.9); whine(); roar(); wind(); sing(); core(); surge(); lean(); hum()
-    [crash(i) for i in range(3)]; [pierce(i) for i in range(2)]; [turn(i) for i in range(3)]; oneshots(); ambience("amb_saltmirror", 5, 55, 1.0); ambience("amb_colonnade", 6, 41.2, .7); ambience("amb_undertow", 7, 49, 1.5)
+    [crash(i) for i in range(3)]; [pierce(i) for i in range(2)]; [turn(i) for i in range(3)]; oneshots(); rewards(); ambience("amb_saltmirror", 5, 55, 1.0); ambience("amb_colonnade", 6, 41.2, .7); ambience("amb_undertow", 7, 49, 1.5)
