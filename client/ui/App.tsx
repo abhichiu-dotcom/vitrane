@@ -1,11 +1,14 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { arenas } from "../../shared/arenas.ts";
-import { bikes, cleanName, colors, glasses, glows, levelOf, ordinal, teamColors, teamNames, xpFor, type Look, type Profile } from "../../shared/progress.ts";
+import { bikes, cleanName, colors, glasses, glows, levelOf, ordinal, teamColors, teamNames, xpFor, COUNTED, type Look, type Profile } from "../../shared/progress.ts";
+import { lengths, modes, roundCounts, rulesOf } from "../../shared/modes.ts";
+import { kd } from "../../shared/score.ts";
 import type { Options, Seat } from "../../shared/protocol.ts";
 import { api, game, noServer, useGame, type Screen } from "../game/game.ts";
 import { actions, defaultKeys, keyName, type Action, type Settings } from "../game/settings.ts";
 import { sound } from "../audio/sound.ts";
-import { Hud } from "./Hud.tsx";
+import { read } from "../game/settings.ts";
+import { FriendButton, Hud } from "./Hud.tsx";
 
 export const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
@@ -59,13 +62,16 @@ export function Page({ title, children, wide }: { title: string; children: React
   return <main className={wide ? "page wide" : "page"}><div className="top"><button className="back" onClick={() => game.go("home")}>Back</button><h2>{title}</h2></div><div className="body">{children}</div></main>;
 }
 
-function Seg<T extends string>({ label, value, options, onChange, disabled }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void; disabled?: boolean }) {
-  return <fieldset className="seg" disabled={disabled}><legend>{label}</legend><div>{options.map(([v, t]) => <button key={v} type="button" aria-pressed={v === value} onClick={() => { sound.tap(); onChange(v); }}>{t}</button>)}</div></fieldset>;
+function Seg<T extends string>({ label, value, options, onChange, disabled, quiet }: { label: string; quiet?: boolean; value: T; options: [T, string][]; onChange: (v: T) => void; disabled?: boolean }) {
+  return <fieldset className="seg" disabled={disabled} aria-label={label}>{!quiet && <legend>{label}</legend>}<div>{options.map(([v, t]) => <button key={v} type="button" aria-pressed={v === value} onClick={() => { sound.tap(); onChange(v); }}>{t}</button>)}</div></fieldset>;
 }
 function OptionsForm({ o, set, disabled }: { o: Options; set: (p: Partial<Options>) => void; disabled?: boolean }) {
+  const R = rulesOf(o.mode);
   return (
     <>
-      <Seg label="Match" value={o.mode} options={[["ffa", "Free for all"], ["teams", "Two teams"]]} onChange={(mode) => set({ mode })} disabled={disabled} />
+      <div className="modes" role="group" aria-label="Mode">{modes.map((m) => <button key={m.id} disabled={disabled} aria-pressed={m.id === o.mode} onClick={() => { sound.tap(); set({ mode: m.id }); }}><b>{m.name}</b><span>{m.line}</span></button>)}</div>
+      {R.timed ? <Seg label="Length" value={String(o.minutes)} options={lengths.map((n) => [String(n), `${n} minutes`])} onChange={(n) => set({ minutes: Number(n) })} disabled={disabled} /> : <Seg label="Rounds" value={String(o.rounds)} options={roundCounts.map((n) => [String(n), n === 1 ? "One round" : `Best of ${n}`])} onChange={(n) => set({ rounds: Number(n) })} disabled={disabled} />}
+      {R.sides > 0 && <Seg label="Your own side's glass" value={o.friendly ? "y" : "n"} options={[["n", "Ride through it"], ["y", "It can hurt you"]]} onChange={(v) => set({ friendly: v === "y" })} disabled={disabled} />}
       <div className="arenas" role="group" aria-label="Arena">{arenas.map((a) => <button key={a.id} disabled={disabled} aria-pressed={a.id === o.arena} onClick={() => { sound.tap(); set({ arena: a.id }); }} style={{ backgroundImage: `linear-gradient(rgba(6,8,11,.05), rgba(6,8,11,.82)), url(${import.meta.env.BASE_URL}sky/${a.id}_t.webp)` }}><b>{a.name}</b><span>{a.line}</span></button>)}</div>
       <Seg label="Computer riders" value={String(o.bots)} options={["0", "1", "3", "5", "7"].map((n) => [n, n])} onChange={(n) => set({ bots: Number(n) })} disabled={disabled} />
       <Seg label="How good they are" value={o.skill} options={[["easy", "Easy"], ["normal", "Normal"], ["hard", "Hard"]]} onChange={(skill) => set({ skill })} disabled={disabled} />
@@ -74,15 +80,15 @@ function OptionsForm({ o, set, disabled }: { o: Options; set: (p: Partial<Option
 }
 
 function Play() {
-  const { conn } = useGame(), [code, setCode] = useState(""), [solo, setSolo] = useState(false), off = conn !== "on";
-  const [o, setO] = useState<Options>({ mode: "ffa", arena: arenas[0].id, bots: 5, skill: "easy" });
-  if (solo) return <main className="page"><div className="top"><button className="back" onClick={() => { sound.tap(); setSolo(false); }}>Back</button><h2>Practice</h2></div><div className="body"><OptionsForm o={o} set={(p) => setO({ ...o, ...p })} /><p className="note">{conn === "on" ? "Practice doesn't earn XP while you're online. Online matches do." : "Progress from practice is saved in this browser only."}</p><button className="go" onClick={() => game.practice({ ...o, bots: Math.max(1, o.bots) })}>Start practice</button></div></main>;
+  const { conn, next } = useGame(), [code, setCode] = useState(""), [solo, setSolo] = useState(!!next), off = conn !== "on";
+  const [o, setO] = useState<Options>({ mode: "arcade", arena: arenas[0].id, bots: 5, skill: "easy", minutes: 3, rounds: 3, friendly: false, ...next });
+  useEffect(() => { if (next) game.set({ next: null }); }, []);
+  if (solo) return <main className="page"><div className="top"><button className="back" onClick={() => { sound.close(); setSolo(false); }}>Back</button><h2>Practice</h2></div><div className="body"><OptionsForm o={o} set={(p) => setO({ ...o, ...p })} /><p className="note">{conn === "on" ? "Practice doesn't earn XP while you're online. Online matches do." : "Progress from practice is saved in this browser only."}</p><button className="go" onClick={() => game.practice({ ...o, bots: Math.max(1, o.bots) })}>Start practice</button></div></main>;
   return (
     <Page title="Ride">
       <div className="ways">
-        <button className="way a" disabled={off} onClick={() => game.quick("ffa")}><b>Free for all</b><span>Everyone against everyone. Computer riders fill empty seats.</span></button>
-        <button className="way b" disabled={off} onClick={() => game.quick("teams")}><b>Teams</b><span>Amber against Cobalt.</span></button>
-        <button className="way c" onClick={() => { sound.tap(); setSolo(true); }}><b>Practice</b><span>You against the computer, right away.</span></button>
+        {modes.filter((m) => m.open).map((m, i) => <button key={m.id} className={`way ${"abc"[i]}`} disabled={off} onClick={() => game.quick(m.id)}><b>{m.name}</b><span>{m.line}</span></button>)}
+        <button className="way c" onClick={() => { sound.open(); setSolo(true); }}><b>Practice</b><span>Any mode against the computer, right away.</span></button>
       </div>
       <div className="private">
         <h3>Play with friends</h3>
@@ -100,16 +106,16 @@ function Lobby() {
   if (!room) return null;
   const me = room.seats.find((x) => x.id === room.you), pub = room.kind === "public", link = `${location.origin}${location.pathname}?room=${room.code}`, people = room.seats.filter((x) => !x.bot);
   const ready = () => { sound.tap(); game.send({ t: "ready", v: !me?.ready }); };
-  const seat = (x: Seat) => <li key={x.id} className={x.away ? "away" : ""}><i className="dot" style={{ background: colors[x.look.color].hex }} /><b>{x.name}{x.id === room.you ? " (you)" : ""}</b><span>{bikes[x.look.bike].name}, level {x.level}</span><em>{x.away ? "Reconnecting" : x.host && !pub ? "Host" : x.ready ? "Ready" : ""}</em></li>;
+  const seat = (x: Seat) => <li key={x.id} className={x.away ? "away" : ""}><i className="dot" style={{ background: colors[x.look.color].hex }} /><b>{x.name}{x.id === room.you ? " (you)" : ""}</b><span>{bikes[x.look.bike].name}, level {x.level}</span>{x.id !== room.you && x.person && <FriendButton seat={x.id} name={x.name} />}<em>{x.away ? "Reconnecting" : x.host && !pub ? "Host" : x.ready ? "Ready" : ""}</em></li>;
   return (
     <main className="page wide">
-      <div className="top"><button className="back" onClick={() => { sound.tap(); game.quit(); game.go("play"); }}>Leave</button><h2>{pub ? "Finding riders" : "Private room"}</h2></div>
+      <div className="top"><button className="back" onClick={() => { sound.tap(); game.quit(); game.go("play"); }}>Leave</button><h2>{pub ? rulesOf(room.opts.mode).name : "Private room"}</h2></div>
       <div className="body two">
         <section>
           {pub ? <p className="count">{room.startsAt ? <>Starting in <b>{Math.max(0, Math.ceil((room.startsAt - now) / 1000))}</b></> : "Starting"}</p> : (
             <div className="code"><span>Room code</span><b>{room.code}</b><button className="soft" onClick={() => { sound.tap(); navigator.clipboard?.writeText(link).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1800); }, () => game.say(link)); }}>{copied ? "Link copied" : "Copy invite link"}</button></div>
           )}
-          {room.opts.mode === "teams" && !pub ? <div className="sides">{[0, 1].map((t) => <div key={t} style={{ borderColor: teamColors[t] }}><h3>{teamNames[t]}</h3><ul className="seats">{people.filter((x) => x.team === t).map(seat)}</ul>{me?.team !== t && <button className="soft" onClick={() => { sound.tap(); game.send({ t: "team", team: t }); }}>Switch to {teamNames[t]}</button>}</div>)}</div> : <ul className="seats">{people.map(seat)}</ul>}
+          {rulesOf(room.opts.mode).sides > 0 && !pub ? <div className="sides">{[0, 1].map((t) => <div key={t} style={{ borderColor: teamColors[t] }}><h3>{teamNames[t]}</h3><ul className="seats">{people.filter((x) => x.team === t).map(seat)}</ul>{me?.team !== t && <button className="soft" onClick={() => { sound.tap(); game.send({ t: "team", team: t }); }}>Switch to {teamNames[t]}</button>}</div>)}</div> : <ul className="seats">{people.map(seat)}</ul>}
           <p className="note">{pub ? "Computer riders fill the empty seats. If everyone is ready, the match starts at once." : me?.host ? "Send the link or the code to your friends, then start when you like." : "The host starts the match."}</p>
           {pub && people.length > 1 && <button className="go" onClick={ready}>{me?.ready ? "Not ready" : "Ready"}</button>}
           {!pub && me?.host && <button className="go" onClick={() => { sound.pick(); game.send({ t: "start" }); }}>Start match</button>}
@@ -145,31 +151,44 @@ function Garage() {
   );
 }
 
-type Top = { name: string; level: number; value: number };
+type Top = { name: string; level: number; value: number; color: number; code: string };
+type By = "points" | "xp" | "wins" | "shatters" | "bestScore" | "bestRun" | "bestTime";
+/** What the boards say. Daily, weekly and all-time points come from matches against strangers; friends see only each other. */
 function Boards() {
-  const list: [string, string][] = [["xp", "Level"], ["wins", "Wins"], ["bestStreak", "Win streak"], ["bestTime", "Longest ride"], ["shatters", "Shatters"]];
-  const { conn, profile } = useGame(), [by, setBy] = useState("xp"), [rows, setRows] = useState<Top[] | null | "bad">(null);
-  useEffect(() => { if (noServer) return; let on = true; setRows(null); fetch(api(`/leaderboard?by=${by}`)).then((r) => r.json()).then((r) => on && setRows(r), () => on && setRows("bad")); return () => { on = false; }; }, [by, conn]);
-  const show = (r: Top) => (by === "xp" ? `${r.value.toLocaleString()} XP` : by === "bestTime" ? clock(r.value) : r.value.toLocaleString());
+  const records: [By, string][] = [["xp", "Level"], ["wins", "Wins"], ["shatters", "Eliminations"], ["bestScore", "Best score"], ["bestRun", "Kill streak"], ["bestTime", "Longest ride"]];
+  const { conn, profile, myCode, friends } = useGame(), [tab, setTab] = useState<"day" | "week" | "all" | "records">("day"), [rec, setRec] = useState<By>("xp"), [who, setWho] = useState<"world" | "friends">("world"), [rows, setRows] = useState<Top[] | null | "bad">(null), [code, setCode] = useState("");
+  const by = tab === "records" ? rec : "points", span = tab === "records" ? "all" : tab;
+  useEffect(() => { if (conn === "on") game.send({ t: "friends" }); }, [conn]);
+  useEffect(() => { if (noServer) return; let on = true; setRows(null); const q = `?by=${by}&span=${span}`; (who === "friends" ? fetch(api("/friends" + q), { headers: { "x-token": read<string>("token") ?? "" } }) : fetch(api("/leaderboard" + q))).then((r) => { if (!r.ok) throw 0; return r.json(); }).then((r) => on && setRows(r), () => on && setRows("bad")); return () => { on = false; }; }, [by, span, who, conn, friends.length]);
+  const show = (r: Top) => (by === "xp" ? `${r.value.toLocaleString("en-US")} XP` : by === "bestTime" ? clock(r.value) : r.value.toLocaleString("en-US")), now = new Date(), end = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + (tab === "week" ? 7 - ((now.getUTCDay() + 6) % 7) : 1)), h = Math.ceil((end - now.getTime()) / 3.6e6);
   return (
     <Page title="Leaderboards">
       {noServer ? <p className="note">Leaderboards live on the game server, and this copy doesn't have one.</p> : <>
-        <Seg label="Ranked by" value={by} options={list} onChange={setBy} />
-        {rows === null ? <p className="note">Loading</p> : rows === "bad" ? <p className="note">The game server can't be reached right now.</p> : !rows.length ? <p className="note">Nobody is on this board yet. Finish an online match to be the first.</p> :
-          <ol className="board">{rows.map((r, i) => <li key={i} className={r.name === profile.name ? "you" : ""}><i>{i + 1}</i><b>{r.name}</b><span>Level {r.level}</span><em>{show(r)}</em></li>)}</ol>}
+        <Seg label="Span" quiet value={tab} options={[["day", "Today"], ["week", "This week"], ["all", "All time"], ["records", "Records"]]} onChange={setTab} />
+        {tab === "records" && <Seg label="Record" quiet value={rec} options={records} onChange={setRec} />}
+        <Seg label="Who" quiet value={who} options={[["world", "Everyone"], ["friends", "Friends"]]} onChange={setWho} />
+        {tab !== "records" && <p className="note">{`Your best ${COUNTED[tab]} online matches ${tab === "day" ? "today" : tab === "week" ? "this week" : "ever"}, added up. A bad match never costs you anything.`}{tab !== "all" && ` Starts over in ${h > 48 ? `${Math.floor(h / 24)} days` : `${h} ${h === 1 ? "hour" : "hours"}`}.`}</p>}
+        {rows === null ? <p className="note">Loading</p> : rows === "bad" ? <p className="note">The game server can't be reached right now.</p> : !rows.length ? <p className="note">{who === "friends" ? "None of your friends are on this board yet." : "Nobody is on this board yet. Finish an online match to be the first."}</p> :
+          <ol className="board">{rows.map((r, i) => <li key={i} className={`${r.code === myCode ? "you" : ""} ${i < 3 ? "top" + (i + 1) : ""}`} style={{ "--k": colors[r.color]?.hex } as CSSProperties}><i>{i + 1}</i><b>{r.name}</b><span>Level {r.level}</span><em>{show(r)}</em></li>)}</ol>}
+        {who === "friends" && <div className="friends">
+          <p>Your friend code is <b className="fc">{myCode || "not ready yet"}</b></p>
+          <form className="row" onSubmit={(e) => { e.preventDefault(); if (code.length === 6) { sound.tap(); game.send({ t: "friend", code, v: true }); setCode(""); } }}><label htmlFor="fcode">Add someone by code</label><input id="fcode" value={code} maxLength={6} autoComplete="off" spellCheck={false} placeholder="ABC234" onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))} /><button className="soft" disabled={code.length !== 6 || conn !== "on"}>Add</button></form>
+          <ul>{friends.map((f) => <li key={f.code}><b>{f.name}</b><span>Level {f.level}{f.online ? ", online now" : ""}</span><button className="add" aria-label={`Remove ${f.name}`} onClick={() => { sound.tap(); game.send({ t: "friend", code: f.code, v: false }); }}>Remove</button></li>)}</ul>
+        </div>}
       </>}
     </Page>
   );
 }
 
+const span = (s: number) => (s < 60 ? `${Math.round(s)} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`);
 function Stats() {
-  const { profile: p, conn } = useGame(), l = levelOf(p.xp), next = [...bikes, ...colors, ...glasses, ...glows].filter((x) => x.level > l).sort((a, b) => a.level - b.level)[0];
-  const rows: [string, string][] = [["Matches", String(p.matches)], ["Wins", String(p.wins)], ["Losses", String(p.losses)], ["Win rate", p.matches ? `${Math.round((p.wins / p.matches) * 100)}%` : "None yet"], ["Riders shattered", String(p.shatters)], ["Most in one match", String(p.bestShatters)], ["Longest ride", clock(p.bestTime)], ["Current streak", String(p.streak)], ["Best streak", String(p.bestStreak)]];
+  const { profile: p, conn, myCode } = useGame(), l = levelOf(p.xp), next = [...bikes, ...colors, ...glasses, ...glows].filter((x) => x.level > l).sort((a, b) => a.level - b.level)[0], n = (v: number) => v.toLocaleString("en-US");
+  const rows: [string, string][] = [["Matches", n(p.matches)], ["Wins", n(p.wins)], ["Win rate", p.matches ? `${Math.round((p.wins / p.matches) * 100)}%` : "–"], ["Eliminations", n(p.shatters)], ["Crashes", n(p.deaths)], ["Ratio", p.shatters || p.deaths ? kd(p.shatters, p.deaths) : "–"], ["Best kill streak", n(p.bestRun)], ["Best score", n(p.bestScore)], ["Most in one match", n(p.bestShatters)], ["Assists", n(p.assists)], ["Time riding", span(p.time)], ["Wins in a row", `${p.streak} (best ${p.bestStreak})`]];
   return (
     <Page title={p.name}>
-      <div className="lvl"><b>Level {l}</b><span className="bar"><i style={{ width: `${((p.xp - xpFor(l)) / (xpFor(l + 1) - xpFor(l))) * 100}%` }} /></span><span>{(xpFor(l + 1) - p.xp).toLocaleString()} XP to level {l + 1}{next ? `. ${next.name} unlocks at level ${next.level}.` : "."}</span></div>
+      <div className="lvl"><b>Level {l}</b><em>{n(p.xp)} XP</em><span className="bar"><i style={{ width: `${((p.xp - xpFor(l)) / (xpFor(l + 1) - xpFor(l))) * 100}%` }} /></span><span>{n(xpFor(l + 1) - p.xp)} XP to level {l + 1}{next ? `. ${next.name} unlocks at level ${next.level}.` : "."}</span></div>
       <dl className="stats">{rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-      <p className="note">{conn === "on" ? "Kept on the server and tied to this browser." : "Kept in this browser only."}</p>
+      <p className="note">{conn === "on" ? <>Kept on the server and tied to this browser. Your friend code is <b className="fc">{myCode}</b></> : "Kept in this browser only."}</p>
     </Page>
   );
 }
@@ -206,7 +225,9 @@ function Help() {
         <div><dt>Spend heat to boost</dt><dd>Hold {key("boost")} to pull ahead and cut someone off. Hold {key("slow")} to brake: slower means tighter.</dd></div>
         <div><dt>Break through</dt><dd>With enough heat, press {key("break")} just before a wall to punch one hole in it. It costs over half your heat.</dd></div>
         <div><dt>Playing with a controller</dt><dd>Steer with the left stick, boost with the right trigger, brake with the left one. The bottom face button breaks through, and a shoulder button looks back.</dd></div>
-        <div><dt>Glass falls with its rider</dt><dd>When someone shatters, their whole wall comes down and the arena opens up. After 55 seconds the edge starts closing in.</dd></div>
+        <div><dt>Scoring</dt><dd>An elimination is worth 100, an assist 50, and every 30 seconds in one life 25. Two, three, five or eight eliminations without crashing pay a bonus. Beating the same rider over and over pays less each time. Hold {key("board")} to see everyone's numbers.</dd></div>
+        <div><dt>Arcade and Team battle</dt><dd>Crash and you're back in three seconds, protected for three more. Protected riders pass through glass but don't lay any. Old glass keeps standing and keeps scoring for its owner until the oldest part melts. When time runs out, the highest score wins.</dd></div>
+        <div><dt>Classic</dt><dd>One life a round, best of three. When someone shatters, their whole wall comes down. After 55 seconds the edge starts closing in.</dd></div>
       </dl>
     </Page>
   );
