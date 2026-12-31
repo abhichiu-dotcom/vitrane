@@ -2,9 +2,9 @@
 import { allowedLook, cleanName, fresh, levelOf, type Profile } from "../../shared/progress.ts";
 import type { Quality } from "./stage.ts";
 
-export type Action = "left" | "right" | "boost" | "slow" | "break" | "back";
-export const actions: { id: Action; label: string }[] = [{ id: "left", label: "Steer left (hold)" }, { id: "right", label: "Steer right (hold)" }, { id: "boost", label: "Boost (hold)" }, { id: "slow", label: "Slow down (hold)" }, { id: "break", label: "Break through glass" }, { id: "back", label: "Look behind (hold)" }];
-export const defaultKeys: Record<Action, string[]> = { left: ["KeyA", "ArrowLeft"], right: ["KeyD", "ArrowRight"], boost: ["KeyW", "ArrowUp"], slow: ["KeyS", "ArrowDown"], break: ["Space", ""], back: ["KeyC", ""] };
+export type Action = "left" | "right" | "boost" | "slow" | "break" | "back" | "board";
+export const actions: { id: Action; label: string }[] = [{ id: "left", label: "Steer left (hold)" }, { id: "right", label: "Steer right (hold)" }, { id: "boost", label: "Boost (hold)" }, { id: "slow", label: "Slow down (hold)" }, { id: "break", label: "Break through glass" }, { id: "back", label: "Look behind (hold)" }, { id: "board", label: "Scoreboard (hold)" }];
+export const defaultKeys: Record<Action, string[]> = { left: ["KeyA", "ArrowLeft"], right: ["KeyD", "ArrowRight"], boost: ["KeyW", "ArrowUp"], slow: ["KeyS", "ArrowDown"], break: ["Space", ""], back: ["KeyC", ""], board: ["Tab", "KeyQ"] };
 export type Settings = { quality: "auto" | Quality; master: number; music: number; effects: number; ambience: number; shake: number; fov: number; names: boolean; map: boolean; fps: boolean; keys: Record<Action, string[]> };
 export const defaults: Settings = { quality: "auto", master: 0.8, music: 0.7, effects: 0.8, ambience: 0.7, shake: 1, fov: 62, names: true, map: true, fps: false, keys: defaultKeys };
 

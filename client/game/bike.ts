@@ -8,11 +8,11 @@ import { Wreck } from "./wreck.ts";
 class Spring { v = 0; constructor(public x = 0, public freq = 3, public damp = 0.7) {} to(target: number, dt: number) { const w = this.freq * Math.PI * 2, n = Math.max(1, Math.ceil(dt * 240)), h = dt / n; for (let i = 0; i < n; i++) { this.v += (w * w * (target - this.x) - 2 * this.damp * w * this.v) * h; this.x += this.v * h; } return this.x; } }
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
-export type Motion = { yaw: number; w: number; bar: number; speed: number; accel: number; heat: number; boost: boolean; slow: boolean; hot: boolean; idle?: boolean };
+export type Motion = { yaw: number; w: number; bar: number; speed: number; accel: number; heat: number; boost: boolean; slow: boolean; hot: boolean; idle?: boolean; /** protection left, 1 to 0 */ ward?: number };
 export class Bike {
   group = new THREE.Group(); model: BikeModel; color: THREE.Color; mat: THREE.MeshPhysicalMaterial; u: SurfaceUniforms;
   yaw = 0; private spinning = 0; private roll = new Spring(0, 2.7, 0.78); private hang = new Spring(0, 2.2, 0.72); private squat = new Spring(0, 2.6, 0.42); private front = new Spring(0, 5.2, 0.34); private rear = new Spring(0, 4.6, 0.36); private crouch = new Spring(0, 1.8, 0.8); private steer = new Spring(0, 5, 0.85);
-  private lean = new THREE.Group(); private chassis = new THREE.Group(); private body: THREE.Mesh; private rider: THREE.Mesh; private wheels: { hub: THREE.Group; mesh: THREE.Mesh; r: number; front: boolean }[] = []; private shade: THREE.Mesh; private flame: THREE.Mesh; private last = 0; private road = 0; private lod = -1; private rest: Wreck | null = null;
+  private lean = new THREE.Group(); private chassis = new THREE.Group(); private body: THREE.Mesh; private rider: THREE.Mesh; private wheels: { hub: THREE.Group; mesh: THREE.Mesh; r: number; front: boolean }[] = []; private shade: THREE.Mesh; private flame: THREE.Mesh; private last = 0; private road = 0; private lod = -1; private rest: Wreck | null = null; private birth: Wreck | null = null; private halo: THREE.Mesh;
   get leaning() { return this.roll.x; } get spin() { return this.spinning; }
 
   constructor(public design: number, hex: string, glow = 0) {
@@ -24,6 +24,8 @@ export class Bike {
     this.shade.position.set(0, 0.012, -1.6); this.shade.renderOrder = 1; this.shade.name = "contact";
     this.flame = new THREE.Mesh(new THREE.ConeGeometry(0.075, 1, 14, 6, true).rotateX(-Math.PI / 2).translate(0, 0, -0.5), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, uniforms: { c: { value: this.color }, k: { value: 0 }, t: { value: 0 } }, vertexShader: "uniform float k,t; varying float z; varying vec3 n,v; void main(){ z=-position.z; vec3 p=position; p.xy*=1.+.25*sin(z*18.-t*60.)*z; p.z*=.35+k*1.5+.12*sin(t*71.); vec4 m=modelViewMatrix*vec4(p,1.); v=normalize(-m.xyz); n=normalize(normalMatrix*normal); gl_Position=projectionMatrix*m; }", fragmentShader: "uniform vec3 c; uniform float k; varying float z; varying vec3 n,v; void main(){ float f=pow(abs(dot(n,v)),1.5); gl_FragColor=vec4(mix(vec3(1.,.95,.88),c,smoothstep(0.,.45,z))*pow(1.-z,1.6)*f*k*3.2,1.); }" }));
     this.flame.position.copy(this.model.tail); this.flame.visible = false; this.chassis.add(this.flame); this.group.add(this.lean, this.shade); this.detail(0);
+    this.halo = new THREE.Mesh(new THREE.PlaneGeometry(6, 6).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2, uniforms: { c: { value: this.color }, k: { value: 0 }, t: { value: 0 } }, vertexShader: "varying vec2 p; void main(){ p=position.xz/3.; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }", fragmentShader: "uniform vec3 c; uniform float k,t; varying vec2 p; void main(){ float r=length(p), a=atan(p.x,p.y)/6.2831853+.5; float ring=exp(-pow((r-.86)/.012,2.)); float left=step(a,k); float soft=exp(-pow((r-.86)/.09,2.))*.22; float tick=step(.5,fract(a*48.))*exp(-pow((r-.93)/.012,2.))*.5; gl_FragColor=vec4(mix(c,vec3(1.),.45)*(ring*(left*1.9+.12)+soft*left+tick*left)*smoothstep(0.,.06,k),1.); }" })); // the ring that runs down while they are protected
+    this.halo.position.set(0, 0.03, -1.4); this.halo.visible = false; this.halo.renderOrder = 3; this.group.add(this.halo);
   }
   detail(l: number) { if (l === this.lod) return; this.lod = l; this.body.geometry = this.model.body[l]; this.rider.geometry = this.model.rider[l]; this.wheels.forEach((w, i) => (w.mesh.geometry = this.model.wheels[i].lod[l])); }
 
@@ -46,12 +48,17 @@ export class Bike {
     const f = clamp(this.front.x, -0.05, 0.03), r = clamp(this.rear.x, -0.05, 0.03); this.chassis.position.y = (f + r) / 2 + 0.004 + Math.sin(time * 83) * buzz; this.chassis.rotation.x = -this.squat.x + (r - f) / 1.8; this.chassis.position.z = 0;
     // the rider moves later than the machine, hangs into the turn and tucks in when boosting
     const hang = this.hang.x; this.rider.rotation.z = this.roll.x * 0.07 + hang * 0.085; this.rider.rotation.y = -hang * 0.05; this.rider.position.set(-hang * 0.05, -this.crouch.x * 0.014 - Math.abs(hang) * 0.014, this.crouch.x * 0.022 - this.squat.x * 0.4); this.rider.rotation.x = this.crouch.x * 0.014 + this.squat.x * 0.12;
+    const ward = m.ward ?? 0; this.u.ward.value += ((ward > 0 ? 0.55 + 0.45 * Math.sin(time * 7) ** 2 : 0) - this.u.ward.value) * Math.min(1, dt * 10); this.halo.visible = ward > 0; if (ward > 0) (this.halo.material as THREE.ShaderMaterial).uniforms.k.value = ward;
     this.u.heat.value += (heat - this.u.heat.value) * Math.min(1, dt * 8); this.u.boost.value += ((boost ? 1 : 0) - this.u.boost.value) * Math.min(1, dt * 9); this.u.hot.value += ((hot ? 1 : 0) - this.u.hot.value) * Math.min(1, dt * 16);
     const fl = this.flame.material as THREE.ShaderMaterial; fl.uniforms.k.value = Math.max(this.u.boost.value, 0.12 * Math.min(1, speed / 30)); fl.uniforms.t.value = time; this.flame.visible = fl.uniforms.k.value > 0.02;
   }
   /** Swaps the machine for its fragments and throws them. kick is in the bike's own frame. */
   wreck(kick: THREE.Vector3, sun: THREE.Vector3) { this.rest = new Wreck(this.design, this.color, kick, sun); this.group.add(this.rest.mesh); this.lean.visible = this.shade.visible = false; }
+  /** Back in one piece, assembled from the floor up. */
+  revive(sun: THREE.Vector3) { if (this.rest) { this.group.remove(this.rest.mesh); this.rest.dispose(); this.rest = null; } this.birth?.dispose(); if (this.birth) this.group.remove(this.birth.mesh); this.birth = new Wreck(this.design, this.color, new THREE.Vector3(), sun, true); this.birth.age = 1; this.group.add(this.birth.mesh); this.group.visible = true; this.lean.visible = this.shade.visible = false; this.roll.x = this.roll.v = this.hang.x = this.hang.v = 0; }
+  /** Seconds since they came back. The dice close, then the real machine takes over. */
+  birthAge(t: number) { if (!this.birth) return; const k = Math.min(1, t / 0.75); this.birth.age = (1 - k) ** 1.7; if (k >= 1) { this.group.remove(this.birth.mesh); this.birth.dispose(); this.birth = null; this.lean.visible = this.shade.visible = true; } }
   wreckAge(t: number) { if (!this.rest) return; this.rest.age = t; if (t > 3.4) { this.group.remove(this.rest.mesh); this.rest.dispose(); this.rest = null; this.group.visible = false; } }
   get wrecked() { return !!this.rest; }
-  dispose() { this.mat.dispose(); this.rest?.dispose(); (this.flame.material as THREE.Material).dispose(); this.flame.geometry.dispose(); (this.shade.material as THREE.Material).dispose(); this.shade.geometry.dispose(); }
+  dispose() { this.mat.dispose(); this.rest?.dispose(); this.birth?.dispose(); this.halo.geometry.dispose(); (this.halo.material as THREE.Material).dispose(); (this.flame.material as THREE.Material).dispose(); this.flame.geometry.dispose(); (this.shade.material as THREE.Material).dispose(); this.shade.geometry.dispose(); }
 }

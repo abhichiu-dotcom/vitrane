@@ -21,9 +21,9 @@ type Sub = [color: string | "tint", metal: number, rough: number, coat: number, 
 const bikeKit: Sub[] = [["tint", 0.55, 0.30, 1, 1, 1.6], ["#0c0d10", 0.1, 0.42, 1, 2, 3.2], ["#33343a", 1, 0.40, 0, 1, 2.2], ["#9a958e", 1, 0.24, 0, 1, 3], ["#0a0a0b", 0, 0.78, 0, 4, 3], ["glow", 0, 0.5, 0, 0, 1], ["core", 0, 0.5, 0, 0, 1], ["#050608", 0, 0.06, 1, 0, 1], ["#17171c", 0, 0.68, 0, 3, 2.6], ["#26272d", 0.75, 0.36, 0.25, 1, 2.4], ["#030304", 0, 0.9, 0, 0, 1], ["#3a3836", 0, 0.7, 0, 4, 1], ["lamp", 0, 0.5, 0, 0, 1]];
 const arenaKit: Sub[] = bikeKit.map((s, i) => (i === 2 ? ["#2a2c31", 0.9, 0.46, 0, 1, 0.9] : i === 3 ? ["#77736c", 1, 0.34, 0, 1, 1] : i === 7 ? ["#07090c", 0.2, 0.07, 0, 0, 1] : i === 9 ? ["#3a3c43", 0.7, 0.42, 0, 1, 0.8] : i === 11 ? ["#4b4845", 0, 0.62, 0, 4, 0.55] : s) as Sub);
 
-export type SurfaceUniforms = { tint: { value: THREE.Color }; heat: { value: number }; boost: { value: number }; glowMode: { value: number }; hot: { value: number } };
+export type SurfaceUniforms = { tint: { value: THREE.Color }; heat: { value: number }; boost: { value: number }; glowMode: { value: number }; hot: { value: number }; ward: { value: number } };
 export function surface(kind: "bike" | "arena", opts: { tint?: THREE.Color; glow?: number; instanced?: boolean } = {}) {
-  const kit = kind === "bike" ? bikeKit : arenaKit, own: SurfaceUniforms = { tint: { value: opts.tint ?? new THREE.Color("#ffffff") }, heat: { value: 0.6 }, boost: { value: 0 }, glowMode: { value: opts.glow ?? 0 }, hot: { value: 0 } };
+  const kit = kind === "bike" ? bikeKit : arenaKit, own: SurfaceUniforms = { tint: { value: opts.tint ?? new THREE.Color("#ffffff") }, heat: { value: 0.6 }, boost: { value: 0 }, glowMode: { value: opts.glow ?? 0 }, hot: { value: 0 }, ward: { value: 0 } };
   const m = new THREE.MeshPhysicalMaterial({ color: "#ffffff", metalness: 1, roughness: 1, clearcoat: kind === "bike" ? 1 : 0, clearcoatRoughness: 0.07, envMapIntensity: kind === "bike" ? 1.6 : 1.15 });
   const lin = (h: string) => new THREE.Color(h === "tint" || h === "glow" || h === "core" || h === "lamp" ? "#ffffff" : h);
   const uniforms: Record<string, { value: unknown }> = { ...own, ...world, base: { value: kit.map((s) => lin(s[0])) }, prop: { value: kit.map((s) => new THREE.Vector4(s[1], s[2], s[3], s[5])) }, det: { value: kit.map((s) => s[4]) }, tMetal: { value: assets.tex.metal }, tCarbon: { value: assets.tex.carbon }, tSuit: { value: assets.tex.suit }, tStone: { value: assets.tex.stone }, };
@@ -44,7 +44,7 @@ export function surface(kind: "bike" | "arena", opts: { tint?: THREE.Color; glow
       vWp=(modelMatrix*wq).xyz;`);
     s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>
       varying vec4 vC; varying vec3 vWp; varying vec2 vU;  ${airGLSL}
-      uniform vec3 base[13]; uniform vec4 prop[13]; uniform float det[13]; uniform sampler2D tMetal,tCarbon,tSuit,tStone; uniform vec3 tint; uniform float heat,boost,glowMode,hot; vec4 mp; vec3 dt; int mi;`)
+      uniform vec3 base[13]; uniform vec4 prop[13]; uniform float det[13]; uniform sampler2D tMetal,tCarbon,tSuit,tStone; uniform vec3 tint; uniform float heat,boost,glowMode,hot,ward; vec4 mp; vec3 dt; int mi;`)
       .replace("#include <color_fragment>", `mi=int(floor(vC.g*16.)); mi=clamp(mi,0,12); mp=prop[mi]; vec3 bc=base[mi]; float dk=det[mi]; vec2 du=vU*mp.w*${kind === "bike" ? "1.0" : "1.6"};
         dt=vec3(.5,.5,.5); if(dk>3.5) dt=texture2D(tStone,du).rgb; else if(dk>2.5) dt=texture2D(tSuit,du).rgb; else if(dk>1.5) dt=texture2D(tCarbon,du).rgb; else if(dk>.5) dt=texture2D(tMetal,du).rgb;
         ${kind === "bike" ? "if(mi==0){ float lum=dot(tint,vec3(.3,.6,.1)); bc=mix(vec3(.016,.017,.021),tint*.40,.55); }" : ""}
@@ -61,7 +61,7 @@ export function surface(kind: "bike" | "arena", opts: { tint?: THREE.Color; glow
         else if(mi==12) em=lampC*${kind === "arena" ? "2.6" : "2."};
         vec3 gl=glowAt(vWp,wn); ${kind === "arena" ? "gl+=lampC*vC.a*vC.a*2.6;" : ""} em+=diffuseColor.rgb*(1.-metalnessFactor*.72)*gl*(.35+.65*ao);
         
-        totalEmissiveRadiance+=em;`)
+        em+=mix(tint,vec3(1.),.55)*ward*(pow(1.-abs(dot(normal,normalize(vViewPosition))),2.2)*1.5+.05+.55*exp(-pow((fract(vWp.y*.55-time*.9)-.5)/.05,2.))); totalEmissiveRadiance+=em;`)
       .replace("#include <lights_physical_fragment>", "#include <lights_physical_fragment>\n #ifdef USE_CLEARCOAT\n material.clearcoat*=mp.z*(1.-wear);\n #endif\n")
       .replace("#include <lights_fragment_maps>", `#include <lights_fragment_maps>
         { vec3 rd=inverseTransformDirection(reflect(-geometryViewDir,normal),viewMatrix); vec2 q=(vWp.xz+rd.xz*(1.2+vWp.y*1.5))*glowK+.5; vec3 rg=textureLod(glowMap,q,0.).rgb*smoothstep(.55,-.35,rd.y)*exp(-vWp.y*.12); radiance+=rg*(.55-.3*roughnessFactor);

@@ -1,9 +1,11 @@
 /** The one object that ties everything together: connection, current screen, match and settings. */
 import { useSyncExternalStore } from "react";
-import { DT } from "../../shared/config.ts";
+import { DT, TICK } from "../../shared/config.ts";
 import { Room, type Member } from "../../shared/room.ts";
 import { allowedLook, cleanName, levelOf, ordinal, record, type Look, type Profile } from "../../shared/progress.ts";
-import type { Earned, Kind, Mode, Options, Phase, Placing, Seat, ToClient, ToServer } from "../../shared/protocol.ts";
+import { AWARDS, reasonName, type AwardId, type Gain } from "../../shared/score.ts";
+import { rulesOf, type ModeId } from "../../shared/modes.ts";
+import type { Earned, Kind, Options, Phase, Placing, Seat, ToClient, ToServer } from "../../shared/protocol.ts";
 import { sound } from "../audio/sound.ts";
 import { loadLocal, loadSettings, read, write, type Action, type Settings } from "./settings.ts";
 import { View } from "./view.ts";
@@ -18,7 +20,13 @@ export type RoomState = { code: string; kind: Kind; phase: Phase; you: number; s
 export type Feed = { key: number; text: { name: string; hex: string; you: boolean } | null; verb: string; other: { name: string; hex: string; you: boolean } | null };
 /** The one line in the middle of the screen when something happens to you. */
 export type Call = { key: number; big: string; small: string; hex: string };
-type State = { screen: Screen; conn: "none" | "connecting" | "on" | "down"; online: number; profile: Profile; room: RoomState | null; playing: boolean; paused: boolean; results: { winner: number; placings: Placing[]; until: number } | null; earned: Earned | null; notice: string | null; feed: Feed[]; call: Call | null; settings: Settings; watching: number | null; ping: number; code: string | null; loading: number | null; broken: boolean };
+/** Points just earned, beside your score. */
+export type Pop = { key: number; points: number; what: string; who: string };
+export type Award = { key: number; id: AwardId };
+export type Results = { winner: number; placings: Placing[]; sides: number[]; time: number; mode: ModeId; until: number };
+export type RoundState = { winner: number; round: number; rounds: number; sides: number[]; until: number };
+export type Friend = { name: string; code: string; level: number; online: boolean };
+type State = { screen: Screen; conn: "none" | "connecting" | "on" | "down"; online: number; profile: Profile; room: RoomState | null; playing: boolean; paused: boolean; results: Results | null; round: RoundState | null; pops: Pop[]; award: Award | null; /** what your last life was worth, while you wait to come back */ life: number; board: boolean; /** goes up when someone joins or leaves */ cast: number; friends: Friend[]; myCode: string; next: Partial<Options> | null; earned: Earned | null; notice: string | null; feed: Feed[]; call: Call | null; settings: Settings; watching: number | null; ping: number; code: string | null; loading: number | null; broken: boolean };
 
 /** Empty means: the same address the page came from. "none" builds a practice-only copy. */
 const SERVER = (import.meta as unknown as { env: Record<string, string | undefined> }).env.VITE_SERVER_URL ?? "";
@@ -35,7 +43,7 @@ class Game {
 
   constructor() {
     const profile = loadLocal(), code = new URLSearchParams(location.search).get("room");
-    this.state = { screen: "home", conn: noServer ? "none" : "connecting", online: 0, profile, room: null, playing: false, paused: false, results: null, earned: null, notice: null, feed: [], call: null, settings: loadSettings(), watching: null, ping: 0, code: code ? code.toUpperCase().slice(0, 4) : null, loading: 0, broken: false };
+    this.state = { screen: "home", conn: noServer ? "none" : "connecting", online: 0, profile, room: null, playing: false, paused: false, results: null, round: null, pops: [], award: null, life: 0, board: false, cast: 0, friends: [], myCode: "", next: null, earned: null, notice: null, feed: [], call: null, settings: loadSettings(), watching: null, ping: 0, code: code ? code.toUpperCase().slice(0, 4) : null, loading: 0, broken: false };
   }
   set(p: Partial<State>) { this.state = { ...this.state, ...p }; this.listeners.forEach((f) => f()); }
   subscribe = (f: () => void) => { this.listeners.add(f); return () => void this.listeners.delete(f); };
@@ -53,9 +61,12 @@ class Game {
       const a = this.view!.actors.get(r.id), b = by ? this.view!.actors.get(by.id) : null, me = this.world?.me?.id, side = (id: number, x: typeof a) => (x ? { name: x.name, hex: x.hex, you: id === me } : null);
       const f: Feed = { key: this.feedKey++, text: b ? side(by!.id, b) : side(r.id, a), verb: b ? "shattered" : cause === "own" ? "hit their own glass" : cause === "edge" ? "hit the rim" : cause === "pillar" ? "hit the stone" : cause === "left" ? "left" : "crashed", other: b ? side(r.id, a) : null };
       if (!f.other && f.text?.you) f.verb = f.verb.replace("their", "your");
-      const w = this.world, left = w?.living.length ?? 0; if (w && r === w.me) this.shout(`${ordinal(left + 1)} of ${w.racers.length}`, b ? `${b.name} got you` : cause === "own" ? "You met your own glass" : cause === "edge" ? "You ran out of arena" : cause === "pillar" ? "You hit the stone" : "You're out", a?.hex ?? "#fff"); else if (w && by && by === w.me) this.shout(a?.name ?? "", w.me.kills > 1 ? `shattered, your ${ordinal(w.me.kills)}` : "shattered", a?.hex ?? "#fff"); else if (left === 2 && w?.me?.alive && !w.teams) this.shout("Last two", `You and ${this.view!.actors.get(w.living.find((x) => x !== w.me)!.id)?.name}`, "#fff");
+      const w = this.world, left = w?.living.length ?? 0, R = w?.rules;
+      if (w && r === w.me) { this.set({ life: this.earning }); this.earning = 0; this.shout(R?.respawn ? "Eliminated" : `${ordinal(left + 1)} of ${w.racers.length}`, b ? `${b.name} got you` : cause === "own" ? "You met your own glass" : cause === "edge" ? "You ran out of arena" : cause === "pillar" ? "You hit the stone" : "You're out", a?.hex ?? "#fff"); }
+      else if (!R?.respawn && left === 2 && w?.me?.alive && !w.teams) this.shout("Last two", `You and ${this.view!.actors.get(w.living.find((x) => x !== w.me)!.id)?.name}`, "#fff");
       this.set({ feed: [...this.state.feed.slice(-3), f] }); setTimeout(() => this.set({ feed: this.state.feed.filter((x) => x.key !== f.key) }), 5200);
     };
+    this.view.onGain = (l) => this.gain(l); this.view.onChange = () => this.set({ cast: this.state.cast + 1 });
     sound.music((q) => q.menu()); this.lastFrame = performance.now(); requestAnimationFrame(this.frame);
     if (!noServer) this.connect();
   }
@@ -63,6 +74,21 @@ class Game {
   change(p: Partial<Settings>) {
     const settings = { ...this.state.settings, ...p }; write("settings", settings); this.set({ settings }); this.apply();
     if (p.quality && this.view) { this.level = p.quality === "auto" ? "high" : p.quality; this.slowFrames = 0; this.view.setLevel(this.level); }
+  }
+  private earning = 0; private awards: AwardId[] = []; private awardTimer = 0;
+  /** Points from the server. Yours are shown and heard; the rest only move the scoreboard. */
+  private gain(list: Gain[]) {
+    const w = this.world, me = w?.me?.id; if (!w || me === undefined) return; let heard = false;
+    for (const [id, points, why, other] of list) {
+      if (id !== me) continue; this.earning += points; const p: Pop = { key: this.feedKey++, points, what: reasonName(why), who: why === "kill" || why === "assist" || why === "betray" ? this.view?.actors.get(other)?.name ?? "" : "" };
+      this.set({ pops: [...this.state.pops.slice(-4), p] }); setTimeout(() => this.set({ pops: this.state.pops.filter((x) => x.key !== p.key) }), 2600); if (why in AWARDS) this.awards.push(why as AwardId); else if (!heard) { sound.point(w.cards.get(me)?.streak ?? 0); heard = true; }
+    }
+    if (this.awards.length && !this.state.award) this.showAward();
+  }
+  /** One at a time, the biggest first. Small ones give way when there's a crowd. */
+  private showAward() {
+    clearTimeout(this.awardTimer); this.awards.sort((a, b) => AWARDS[b].big - AWARDS[a].big); const id = this.awards.shift(); if (this.awards.length > 2) this.awards.length = 2; if (!id) { this.set({ award: null }); return; }
+    sound.award(AWARDS[id].big); this.set({ award: { key: this.feedKey++, id } }); this.awardTimer = window.setTimeout(() => this.showAward(), this.awards.length ? 1300 : 2300);
   }
   private shout(big: string, small: string, hex: string) { const call = { key: this.feedKey++, big, small, hex }; this.set({ call }); setTimeout(() => this.state.call === call && this.set({ call: null }), 2300); }
   say(notice: string) { this.set({ notice }); clearTimeout(this.noticeTimer); this.noticeTimer = window.setTimeout(() => this.set({ notice: null }), 5000); }
@@ -90,7 +116,7 @@ class Game {
     const s = this.state, w = this.world;
     switch (m.t) {
       case "hello": {
-        if (m.token) write("token", m.token); this.set({ conn: "on", online: m.online, profile: m.profile }); this.view?.showOff(m.profile.look); this.ping();
+        if (m.token) write("token", m.token); this.set({ conn: "on", online: m.online, profile: m.profile, myCode: m.code }); this.view?.showOff(m.profile.look); this.ping();
         if (s.room && !this.local) { clearTimeout(this.guard); this.guard = window.setTimeout(() => { this.quit(false); this.say("The match ended while you were away."); }, 900); }
         else if (s.code) { this.send({ t: "join", code: s.code }); this.set({ code: null }); try { history.replaceState(null, "", location.pathname); } catch { /* fine */ } }
         break;
@@ -99,18 +125,20 @@ class Game {
       case "room": {
         if (!this.local) clearTimeout(this.guard); const room = { ...m, startsAt: m.startsIn === null ? null : performance.now() + m.startsIn * 1000 };
         const back = m.phase === "lobby" && s.playing; if (back) this.view?.end(); if (back) this.world = null; if (m.phase === "lobby") { sound.still(true); sound.music((q) => q.lobby()); }
-        if (this.view) this.view.scene = "away";
-        this.set({ room, screen: "room", playing: back ? false : s.playing, results: back || (m.phase === "countdown" && s.results) ? null : s.results }); break;
+        if (this.view) { this.view.scene = "away"; this.view.meet(m.seats); }
+        this.set({ room, screen: "room", playing: back ? false : s.playing, results: back || (m.phase === "countdown" && s.results) ? null : s.results, round: m.phase === "countdown" || back ? null : s.round }); break;
       }
       case "go": {
-        const me = this.state.room!.you; Object.assign(this.held, NONE); const world = this.world = new World(m, me); world.rtt = this.local ? 0 : (this.rtts.length ? Math.min(...this.rtts) : 0.05);
+        const me = this.state.room!.you; Object.assign(this.held, NONE); this.earning = 0; this.awards = []; this.lastTick = 99; const world = this.world = new World(m, me); world.rtt = this.local ? 0 : (this.rtts.length ? Math.min(...this.rtts) : 0.05);
         world.send = (k, c) => this.send({ t: "in", k, s: c.steer, b: c.boost, d: c.slow });
         const seats = this.state.room!.seats; this.view?.begin(world, seats);
-        if (!assets.sky.has(m.arena)) void sky(m.arena, this.small).then(() => { if (this.world === world) this.view?.stage.setLevel(this.view.stage.level); }); sound.still(false); { const until = performance.now() + m.count * 1000; sound.music((q) => q.race(Math.max(0, (until - performance.now()) / 1000))); } this.set({ playing: true, results: null, earned: null, feed: [], call: null, watching: null, paused: false }); break;
+        if (!assets.sky.has(m.arena)) void sky(m.arena, this.small).then(() => { if (this.world === world) this.view?.stage.setLevel(this.view.stage.level); }); sound.still(false); { const until = performance.now() + m.count * 1000; sound.music((q) => q.race(Math.max(0, (until - performance.now()) / 1000))); } this.set({ playing: true, results: null, earned: null, feed: [], call: null, pops: [], award: null, round: null, life: 0, board: false, watching: null, paused: false }); break;
       }
       case "s": w?.snapshot(m); break;
+      case "round": { const mine = w?.me, won = m.winner >= 0 && !!mine && (w!.teams ? m.winner === mine.team : m.winner === mine.id); if (w) w.sides = m.sides; if (m.winner !== -2) sound.round(); this.set({ round: { winner: m.winner, round: m.round, rounds: m.rounds, sides: m.sides, until: performance.now() + m.next * 1000 }, call: null }); if (this.view && m.winner !== -2) { this.view.ended = true; this.view.winner = w!.teams ? w!.living.find((r) => r.team === m.winner)?.id ?? -1 : m.winner; } sound.ride(false); void won; break; }
+      case "friends": this.set({ friends: m.friends }); break;
       case "end": {
-        this.set({ results: { winner: m.winner, placings: m.placings, until: performance.now() + m.next * 1000 } }); if (!w) break;
+        this.set({ results: { winner: m.winner, placings: m.placings, sides: m.sides, time: m.time, mode: m.mode, until: performance.now() + m.next * 1000 }, round: null, award: null, pops: [], call: null, board: false }); clearTimeout(this.awardTimer); this.awards = []; if (!w) break;
         const me = m.placings.find((p) => p.id === s.room?.you); if (this.view) { this.view.ended = true; this.view.winner = m.placings.find((p) => p.won && w.get(p.id)?.alive)?.id ?? -1; }
         sound.ride(false); { const won = me ? me.won : true; sound.music((q) => q.finish(won)); } break;
       }
@@ -120,12 +148,12 @@ class Game {
     }
   }
   private ping() { clearInterval(this.pinger); const f = () => this.ws?.readyState === 1 && this.ws.send(JSON.stringify({ t: "ping", c: performance.now() } satisfies ToServer)); f(); setTimeout(f, 250); setTimeout(f, 500); this.pinger = window.setInterval(f, 2000); }
-  private pinger = 0;
+  private pinger = 0; private lastTick = 99;
 
   /* ---------- ways to play ---------- */
 
-  quick(mode: Mode) { sound.wake(); sound.pick(); this.send({ t: "play", mode }); }
-  create() { sound.wake(); sound.pick(); this.send({ t: "create", opts: { mode: "ffa", bots: 3, skill: "normal" } }); }
+  quick(mode: ModeId) { sound.wake(); sound.pick(); this.send({ t: "play", mode }); }
+  create() { sound.wake(); sound.pick(); this.send({ t: "create", opts: { mode: "arcade", bots: 3, skill: "normal" } }); }
   join(code: string) { sound.wake(); sound.pick(); this.send({ t: "join", code }); }
   practice(opts: Partial<Options>) {
     sound.wake(); sound.pick(); if (this.state.room && !this.local) this.send({ t: "leave" });
@@ -137,12 +165,25 @@ class Game {
     };
     room.begin();
   }
+  /** After a match: the same people, another mode. Between strangers it means looking for a new match. */
+  switchMode(mode: ModeId) {
+    const room = this.state.room; if (!room) return; sound.pick();
+    if (this.local) { this.local.room.handle(this.local.me, { t: "opts", opts: { mode } }); this.local.room.begin(); }
+    else if (room.kind === "public") { this.leaveMatch(); this.send({ t: "play", mode }); }
+    else this.send({ t: "opts", opts: { mode } });
+  }
+  /** Out of the results, back to where matches are set up. */
+  toLobby() {
+    const room = this.state.room; if (!room) return; sound.close(); if (this.local) { const next = { ...room.opts }; this.quit(); this.set({ next, screen: "play" }); if (this.view) this.view.scene = "away"; }
+    else if (room.kind === "private") this.send({ t: "lobby" }); else { this.quit(); this.go("play"); }
+  }
+  private leaveMatch() { this.world = null; this.view?.end(); this.set({ playing: false, results: null, round: null, earned: null, feed: [], pops: [], award: null, call: null, watching: null }); }
   get isLocal() { return !!this.local; }
   rematch(v = true) { sound.pick(); if (this.local) this.local.room.begin(); else this.send({ t: "ready", v }); }
   quit(tell = true) {
     if (this.local) this.local = null; else if (tell) this.send({ t: "leave" });
     this.world = null; this.view?.end(); sound.still(true); sound.music((q) => q.menu()); Object.assign(this.held, NONE); if (this.view) this.view.lookBack = false;
-    this.set({ room: null, playing: false, paused: false, results: null, earned: null, feed: [], watching: null, screen: "home" }); if (this.view) this.view.scene = "home";
+    this.set({ room: null, playing: false, paused: false, results: null, round: null, pops: [], award: null, call: null, board: false, earned: null, feed: [], watching: null, screen: "home" }); if (this.view) this.view.scene = "home";
   }
   pause(v: boolean) { if (!this.state.playing || this.state.results) return; if (v) sound.open(); else sound.close(); this.set({ paused: v }); if (v) Object.assign(this.held, NONE); }
 
@@ -158,8 +199,9 @@ class Game {
   private steering() { const h = this.held; return h.left || h.right ? (h.left && h.right ? h.dir : h.left ? -1 : 1) : h.stick; }
   act(a: Action, down: boolean) {
     const w = this.world; if (!w || this.state.results) return; if (this.state.paused && down) return;
+    if (a === "board") { if (down !== this.state.board) this.set({ board: down }); return; }
     if (a === "back") { if (this.view) this.view.lookBack = down && !!w.me?.alive; return; }
-    if (!w.me?.alive) { if (down && (a === "left" || a === "right")) this.view?.next(a === "left" ? -1 : 1); return; }
+    if (!w.me?.alive) { if (a === "left" || a === "right" || a === "boost" || a === "slow") { this.held[a as "left"] = down; if (down && (a === "left" || a === "right")) this.held.dir = a === "left" ? -1 : 1; } if (down && w.me?.back == null && (a === "left" || a === "right")) this.view?.next(a === "left" ? -1 : 1); return; }
     if (a === "left" || a === "right") { this.held[a] = down; if (down) this.held.dir = a === "left" ? -1 : 1; }
     else if (a === "break") { if (down) { if (w.me.heat >= 55) this.send({ t: "break" }); else sound.empty(); } }
     else this.held[a] = down;
@@ -176,7 +218,8 @@ class Game {
     view.frame(dt, stop); this.hud?.(dt);
     const watch = view.watching ? view.followId : null; if (watch !== this.state.watching) this.set({ watching: watch });
     if (this.world?.started && !this.state.results) { // the score follows the match: fewer riders, closer walls and more speed all raise it
-      const w = this.world, f = view.focus, n = w.racers.length, gone = n > 2 ? 1 - (w.living.length - 2) / (n - 2) : 1, last = w.living.length <= 2 && n > 2 || w.living.length <= 2 && w.time > 20 || w.half < w.arena.half * 0.62;
+      const w = this.world, f = view.focus, n = w.racers.length, gone = w.rules.timed ? 1 - (w.remaining ?? 0) / Math.max(1, (w.end ?? 1) / TICK) : n > 2 ? 1 - (w.living.length - 2) / (n - 2) : 1, T = w.remaining, last = w.rules.timed ? T !== null && T < 32 : (w.living.length <= 2 && n > 2) || (w.living.length <= 2 && w.time > 20) || w.half < w.arena.half * 0.62;
+      if (T !== null && T <= 10.05 && !w.overtime) { const s = Math.ceil(T); if (s < this.lastTick && s > 0) sound.bell(false); this.lastTick = Math.min(this.lastTick, s); }
       sound.score?.feel(Math.min(1, 0.12 + Math.min(1, w.time / 40) * 0.18 + gone * 0.45 + (f?.alive ? (f.boost ? 0.3 : 0) + f.drafting * 0.3 : 0)), last, dt);
     }
     if (this.state.settings.quality === "auto" && raw < 0.25 && !document.hidden) { // step the graphics down if this computer struggles

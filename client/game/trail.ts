@@ -9,7 +9,7 @@ import * as THREE from "three";
 import { between, type Pt } from "../../shared/trail.ts";
 import { airGLSL, world } from "./surface.ts";
 
-export const WALL = { height: 1.72, max: 9000, fresh: 420, riders: 24 };
+export const WALL = { height: 1.72, max: 9000, fresh: 420, trails: 40 };
 /** slices along a stretch: behind the bike, where the wall is still growing, and everywhere else */ const NEAR = 12, FAR = 3, GROWN = 15;
 
 /** Outline of the wall, from the outside of the foot, over the rail and down the other side: x in meters, y as a share of the height. */
@@ -25,13 +25,13 @@ class Batch {
   clear(i: number) { const k = i * 4; this.c.array.set([0, 0, 0, 0], k); this.dirty.push(i); }
   flush(all = false) { for (const g of this.geos) g.instanceCount = this.top; if (!this.dirty.length && !all) return; let lo = Infinity, hi = -1; for (const i of this.dirty) { if (i < lo) lo = i; if (i > hi) hi = i; } this.dirty = []; for (const at of [this.a, this.b, this.c]) { at.addUpdateRange(lo * 4, (hi - lo + 1) * 4); at.needsUpdate = true; } }
 }
-type Laid = { path: object | null; n: number; version: number; at: number[] };
+type Laid = { path: object | null; n: number; version: number; at: { i: number; end: number }[] };
 
 export class Trails {
   group = new THREE.Group(); lightScene = new THREE.Scene();
-  private old = new Batch(WALL.max); private fresh = new Batch(WALL.fresh); private free: number[] = []; private laid: Laid[] = Array.from({ length: WALL.riders }, () => ({ path: null, n: 0, version: 0, at: [] }));
+  private old = new Batch(WALL.max); private fresh = new Batch(WALL.fresh); private free: number[] = []; private laid: Laid[] = Array.from({ length: WALL.trails }, () => ({ path: null, n: 0, version: 0, at: [] }));
   private spots: THREE.InstancedMesh; private spotN = 0;
-  u = { ...world, /** rgb, finish */ tint: { value: Array.from({ length: WALL.riders }, () => new THREE.Vector4()) }, /** trail length, seconds since the crash (or -1), length at the crash */ life: { value: Array.from({ length: WALL.riders }, () => new THREE.Vector4(0, -1, 0, 0)) } };
+  u = { ...world, /** rgb, finish */ tint: { value: Array.from({ length: WALL.trails }, () => new THREE.Vector4()) }, /** trail length, seconds since it came down (or -1), how much has melted from its start */ life: { value: Array.from({ length: WALL.trails }, () => new THREE.Vector4(0, -1, 0, 0)) } };
   constructor() {
     const pts = [...PROFILE, ...PROFILE.slice(0, -1).reverse().map(([x, y]): [number, number] => [-x, y])], pos: number[] = [], nor: number[] = [], idx: number[] = [], m = pts.length;
     const nx = pts.map((_, i) => { const p = pts[Math.max(0, i - 1)], q = pts[Math.min(m - 1, i + 1)], dx = q[0] - p[0], dy = (q[1] - p[1]) * WALL.height, l = Math.hypot(dx, dy) || 1; return [dy / l, -dx / l]; });
@@ -40,15 +40,15 @@ export class Trails {
     for (let s = 0; s < N; s++) for (let i = 0; i < m - 1; i++) { const p = s * m + i; idx.push(p, p + 1, p + m, p + m, p + 1, p + m + 1); }
     for (const [z, d] of [[0, -1], [1, 1]]) { const o = pos.length / 3; for (let i = 0; i < m; i++) { pos.push(pts[i][0], pts[i][1], z); nor.push(0, 0, d); } for (let i = 0; i < PROFILE.length - 1; i++) { const p = o + i, q = o + m - 1 - i; d > 0 ? idx.push(p, p + 1, q, q, p + 1, q - 1) : idx.push(p, q, p + 1, q, q - 1, p + 1); } }
     const base = new THREE.BufferGeometry(); base.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); base.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3)); base.setIndex([...idx]); return base; };
-    const head = `attribute vec4 a,b,c; uniform vec4 tint[${WALL.riders}]; uniform vec4 life[${WALL.riders}];
+    const head = `attribute vec4 a,b,c; uniform vec4 tint[${WALL.trails}]; uniform vec4 life[${WALL.trails}];
       void bend(float u, out vec2 at, out vec2 dir){ float L=c.x; vec2 t0=vec2(sin(b.x),cos(b.x))*L, t1=vec2(sin(b.y),cos(b.y))*L; float u2=u*u, u3=u2*u; at=(2.*u3-3.*u2+1.)*a.xy+(u3-2.*u2+u)*t0+(-2.*u3+3.*u2)*a.zw+(u3-u2)*t1; vec2 d=(6.*u2-6.*u)*(a.xy-a.zw)+(3.*u2-4.*u+1.)*t0+(3.*u2-2.*u)*t1; float l=length(d); dir=l>1e-5?d/l:vec2(sin(b.x),cos(b.x)); }`;
     const wall = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: this.u, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
       vertexShader: head + `varying vec3 w,nn,col; varying vec4 q; varying float style,dead,cool,cap;
-        void main(){ int i=int(b.z+.5); if(c.x<=0.){ gl_Position=vec4(2.,2.,2.,1.); return; } vec2 at,dir; bend(position.z,at,dir); float al=b.w+position.z*c.x; float back=life[i].x-al; cool=back; style=tint[i].w; col=tint[i].rgb;
+        void main(){ int i=int(b.z+.5); if(c.x<=0.){ gl_Position=vec4(2.,2.,2.,1.); return; } vec2 at,dir; bend(position.z,at,dir); float al=b.w+position.z*c.x; float back=life[i].x-al; float left=life[i].z>0.?al-life[i].z:1e4; cool=min(back,left*.8+2.); style=tint[i].w; col=tint[i].rgb;
           cap=abs(normal.z); if(cap>.5&&((normal.z<0.&&c.y<.5)||(normal.z>0.&&c.z<.5))){ gl_Position=vec4(2.,2.,2.,1.); return; }
           float wave=life[i].y<0.?-1.:life[i].y-back/210.; dead=wave;
-          float grow=smoothstep(2.1,6.2,back); float fat=mix(.35,1.,grow); float h=${WALL.height.toFixed(2)}*mix(.10,1.,grow*grow*(3.-2.*grow)); if(dead>0.) h*=1.-smoothstep(.05,.42,dead)*.9;
+          float grow=smoothstep(2.1,6.2,back); float fat=mix(.35,1.,grow); float h=${WALL.height.toFixed(2)}*mix(.10,1.,grow*grow*(3.-2.*grow)); if(dead>0.) h*=1.-smoothstep(.05,.42,dead)*.9; h*=smoothstep(-.5,8.,left);
           vec2 sd=vec2(dir.y,-dir.x); vec2 xz=at+sd*position.x*fat; w=vec3(xz.x,position.y*h,xz.y); nn=vec3(sd.x*normal.x,normal.y,sd.y*normal.x)+vec3(dir.x,0.,dir.y)*normal.z; q=vec4(al,position.y,position.x/.07,h); gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); }`,
       fragmentShader: `varying vec3 w,nn,col; varying vec4 q; varying float style,dead,cool,cap; ${airGLSL}
         float h2(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
@@ -86,26 +86,30 @@ export class Trails {
     for (const [batch, n] of [[this.old, FAR], [this.fresh, NEAR]] as const) { const g = batch.geo(build(n)); for (const [m, order] of [[front, 1.9], [wall, 2]] as const) { const mesh = new THREE.Mesh(g, m); mesh.frustumCulled = false; mesh.renderOrder = order; this.group.add(mesh); } }
     // the light map's version: a soft strip on the ground, brightest beside the wall
     const strip = new THREE.PlaneGeometry(1, 1, 1, 4).rotateX(Math.PI / 2).translate(0, 0, 0.5);
-    const cast = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, uniforms: this.u, vertexShader: "uniform float glowK; " + head + `varying float x; varying vec3 col; void main(){ int i=int(b.z+.5); if(c.x<=0.){ gl_Position=vec4(2.,2.,2.,1.); return; } vec2 at,dir; bend(position.z,at,dir); x=position.x*2.; float back=life[i].x-(b.w+position.z*c.x); float wv=life[i].y<0.?1.:1.-smoothstep(0.,.35,life[i].y-back/210.); float hot=exp(-max(back-2.,0.)*.14); col=mix(tint[i].rgb,vec3(1.,.72,.42),hot*.35)*(.85+hot*1.4)*wv*step(1.2,back); vec2 p=at+vec2(dir.y,-dir.x)*position.x*22.; gl_Position=vec4(p*glowK*2.,0.,1.); }`, fragmentShader: "varying float x; varying vec3 col; void main(){ float d=abs(x)*11.; float f=(1./(1.+d*d*.55)-.0148)*(1.-smoothstep(.75,1.,abs(x))); gl_FragColor=vec4(col*f*.62,1.); }" });
+    const cast = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, uniforms: this.u, vertexShader: "uniform float glowK; " + head + `varying float x; varying vec3 col; void main(){ int i=int(b.z+.5); if(c.x<=0.){ gl_Position=vec4(2.,2.,2.,1.); return; } vec2 at,dir; bend(position.z,at,dir); x=position.x*2.; float back=life[i].x-(b.w+position.z*c.x); float wv=life[i].y<0.?1.:1.-smoothstep(0.,.35,life[i].y-back/210.); float hot=exp(-max(back-2.,0.)*.14); col=mix(tint[i].rgb,vec3(1.,.72,.42),hot*.35)*(.85+hot*1.4)*wv*step(1.2,back)*(life[i].z>0.?smoothstep(0.,7.,b.w+position.z*c.x-life[i].z):1.); vec2 p=at+vec2(dir.y,-dir.x)*position.x*22.; gl_Position=vec4(p*glowK*2.,0.,1.); }`, fragmentShader: "varying float x; varying vec3 col; void main(){ float d=abs(x)*11.; float f=(1./(1.+d*d*.55)-.0148)*(1.-smoothstep(.75,1.,abs(x))); gl_FragColor=vec4(col*f*.62,1.); }" });
     for (const batch of [this.old, this.fresh]) { const lm = new THREE.Mesh(batch.geo(strip), cast); lm.frustumCulled = false; this.lightScene.add(lm); }
     const sg = new THREE.PlaneGeometry(1, 1); this.spots = new THREE.InstancedMesh(sg, new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, uniforms: { glowK: world.glowK }, vertexShader: "uniform float glowK; varying vec2 p; varying vec3 c; void main(){ p=position.xy*2.; c=instanceColor; float r=instanceMatrix[0][0]; gl_Position=vec4((instanceMatrix[3].xz+position.xy*2.*r)*glowK*2.,0.,1.); }", fragmentShader: "varying vec2 p; varying vec3 c; void main(){ float d=length(p); float f=(1./(1.+d*d*14.)-.066)*(1.-smoothstep(.8,1.,d)); gl_FragColor=vec4(c*max(f,0.),1.); }" }), 48); this.spots.setColorAt(0, new THREE.Color()); this.spots.frustumCulled = false; this.spots.count = 0; this.lightScene.add(this.spots);
   }
   begin() { this.fresh.top = 0; this.spotN = 0; }
-  private wipe(l: Laid) { for (const i of l.at) { this.old.clear(i); this.free.push(i); } l.at = []; l.n = 0; }
+  private wipe(l: Laid) { for (const { i } of l.at) { this.old.clear(i); this.free.push(i); } l.at = []; l.n = 0; }
   /** One stretch, minus whatever has been broken out of it. Holes get closed ends. */
   private pieces(p: Pt, q: Pt, cuts: Cut[], open: boolean, put: (p: Pt, q: Pt, c0: number, c1: number) => void) {
     const L = q[3] - p[3]; if (L < 0.003) return; let from = p[3], c0 = open ? 1 : 0; const mark = (a: number) => (a <= p[3] ? p : a >= q[3] ? q : between(p, q, (a - p[3]) / L));
     for (const [lo, hi] of cuts) { if (hi <= from || lo >= q[3]) continue; if (lo > from + 0.01) put(mark(from), mark(lo), c0, 1); from = Math.max(from, hi); c0 = 1; if (from >= q[3]) return; } put(mark(from), q, c0, 0);
   }
-  /** Adds one rider's trail: the points the server laid, then the live end up to the bike. */
-  add(slot: number, trail: { pts: Pt[]; cuts: Cut[] }, tail: Pt[], along: number, version = 0) {
+  /** Adds one trail: the points the server laid, then the live end up to the bike. gone: how much has melted from its start. */
+  add(slot: number, trail: { pts: Pt[]; cuts: Cut[] }, tail: Pt[], along: number, version = 0, gone = 0) {
+    if (slot >= WALL.trails) return;
     const l = this.laid[slot], pts = trail.pts, cuts = trail.cuts.length > 1 ? [...trail.cuts].sort((a, b) => a[0] - b[0]) : trail.cuts; if (l.path !== pts || l.version !== version) { this.wipe(l); l.path = pts; l.version = version; }
-    while (l.n + 1 < pts.length && pts[l.n + 1][3] < along - GROWN) { this.pieces(pts[l.n], pts[l.n + 1], cuts, l.n === 0, (p, q, c0, c1) => { const i = this.free.pop() ?? (this.old.top < WALL.max ? this.old.top++ : -1); if (i < 0) return; this.old.set(i, p, q, slot, c0, c1); l.at.push(i); }); l.n++; }
+    while (l.n + 1 < pts.length && pts[l.n + 1][3] < along - GROWN) { this.pieces(pts[l.n], pts[l.n + 1], cuts, l.n === 0, (p, q, c0, c1) => { const i = this.free.pop() ?? (this.old.top < WALL.max ? this.old.top++ : -1); if (i < 0) return; this.old.set(i, p, q, slot, c0, c1); l.at.push({ i, end: q[3] }); }); l.n++; }
+    while (l.at.length && l.at[0].end < gone) { const { i } = l.at.shift()!; this.old.clear(i); this.free.push(i); }
     const put = (p: Pt, q: Pt, c0: number, c1: number) => { if (this.fresh.top < WALL.fresh) this.fresh.set(this.fresh.top++, p, q, slot, c0, c1); }; let q = pts[l.n];
     for (let k = l.n + 1; k < pts.length; k++) { this.pieces(q, pts[k], cuts, k === 1, put); q = pts[k]; } for (const p of tail) { if (p[3] > q[3]) { this.pieces(q, p, cuts, q[3] === 0, put); q = p; } }
   }
   /** Takes a rider's glass out of the picture. */
   drop(slot: number) { const l = this.laid[slot]; if (l.path) { this.wipe(l); l.path = null; } }
+  /** Clears every place that no longer has a trail. */
+  only(keep: Set<number>) { this.laid.forEach((l, i) => { if (l.path && !keep.has(i)) this.drop(i); }); }
   reset() { this.laid.forEach((_, i) => this.drop(i)); this.old.top = 0; this.free = []; }
   /** A round pool of light: headlamps, furnaces, crashes. */
   spot(x: number, z: number, radius: number, c: THREE.Color, k: number) { if (this.spotN >= 48) return; const i = this.spotN++; this.spots.setMatrixAt(i, MX.makeScale(radius, radius, radius).setPosition(x, 0, z)); this.spots.setColorAt(i, CC.copy(c).multiplyScalar(k)); }
