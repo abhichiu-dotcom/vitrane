@@ -1,0 +1,6 @@
+node_modules
+dist
+dist-practice
+data
+*.log
+.DS_Store
