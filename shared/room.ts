@@ -25,7 +25,7 @@ export class Room {
 
   private clock = 0; private left = 0; private startAt: number | null = null; private overUntil = 0; private endAt: number | null = null;
   private bots = new Map<number, Bot>(); private map = new Map2D();
-  private ids = 1; private corners = new Map<number, [number, number][]>();
+  private ids = 1;
   private entrants = 0; private arenaTurn = Math.floor(Math.random() * arenas.length);
 
   constructor(public code: string, public kind: Kind, opts: Partial<Options> = {}) { this.setOpts(opts); }
@@ -52,7 +52,7 @@ export class Room {
   }
   /** Lost connection: a computer rider holds the seat until they return. */
   drop(m: Member) { m.away = this.clock; m.ready = false; if (this.sim?.rider(m.id)?.alive) this.bots.set(m.id, new Bot(m.id, "normal")); this.tell(); }
-  back(m: Member, send: Member["send"]) { m.away = null; m.send = send; this.bots.delete(m.id); if (this.sim && this.phase !== "lobby") this.catchUp(m); this.tell(); }
+  back(m: Member, send: Member["send"]) { m.away = null; m.send = send; if (this.bots.delete(m.id)) this.sim?.input(m.id, 0, false, false); if (this.sim && this.phase !== "lobby") this.catchUp(m); this.tell(); }
 
   private smallTeam() { const n = [0, 0]; for (const m of this.members) n[m.team]++; return n[0] <= n[1] ? 0 : 1; }
 
@@ -61,8 +61,7 @@ export class Room {
   handle(m: Member, msg: ToServer) {
     const sim = this.phase === "live" ? this.sim : null, host = m === this.host;
     switch (msg.t) {
-      case "turn": if (msg.s === -1 || msg.s === 1) sim?.turn(m.id, msg.s, this.kind === "practice" ? null : Number(msg.at)); break;
-      case "hold": sim?.hold(m.id, !!msg.b, !!msg.s); break;
+      case "in": (this.phase === "countdown" ? this.sim : sim)?.input(m.id, Number(msg.s), !!msg.b, !!msg.d, Number(msg.k) || 0); break;
       case "break": sim?.breaker(m.id); break;
       case "ready": m.ready = !!msg.v; this.tell(); break;
       case "team": if (this.phase === "lobby" && this.kind !== "public" && (msg.team === 0 || msg.team === 1)) { m.team = msg.team; this.tell(); } break;
@@ -121,7 +120,6 @@ export class Room {
     if (this.opts.mode === "teams") { const a = list.filter((m) => m.team === 0), b = list.filter((m) => m.team === 1); list.length = 0; while (a.length || b.length) { if (a.length) list.push(a.shift()!); if (b.length) list.push(b.shift()!); } }
     this.sim = new Sim(arenaById(this.opts.arena), list.map((m) => ({ id: m.id, team: m.team, bot: m.bot })), this.opts.mode === "teams");
     this.entrants = list.length;
-    this.corners = new Map(this.sim.riders.map((r) => [r.id, [[r.x, r.z]]]));
     this.members.forEach((m) => (m.ready = m.bot));
     this.phase = "countdown"; this.left = COUNTDOWN; this.startAt = null; this.endAt = null;
     this.tell();
@@ -130,32 +128,31 @@ export class Room {
 
   private go(): ToClient {
     const s = this.sim!;
-    return { t: "go", arena: s.arena.id, mode: this.opts.mode, count: Math.max(0, this.left), tick: s.tick, half: s.half, riders: s.riders.map((r) => ({ id: r.id, team: r.team, x: r.x, z: r.z, dir: r.dir })) };
+    return { t: "go", arena: s.arena.id, mode: this.opts.mode, count: Math.max(0, this.left), tick: s.tick, half: s.half, riders: s.riders.map((r) => ({ id: r.id, team: r.team, x: r.x, z: r.z, yaw: r.yaw })) };
   }
   /** Sends a match that's already running to someone who just arrived. */
   private catchUp(m: Member) {
     const s = this.sim!;
     m.send({ ...(this.go() as Extract<ToClient, { t: "go" }>), count: this.phase === "countdown" ? this.left : 0,
-      corners: [...this.corners], walls: s.segs.filter((q) => !s.riders.some((r) => r.live === q)).map((q) => [q.owner, q.part, q.x1, q.z1, q.x2, q.z2]) });
+      trails: [...s.field.trails.values()].map((q) => [q.owner, q.pts, q.cuts]) });
     m.send(this.snapshot([...s.riders.filter((r) => !r.alive).map((r): Ev => ["o", r.id, -1, "left", r.x, r.z])]));
   }
 
   private play() {
     const s = this.sim!;
-    if (this.bots.size) { if (s.tick % 7 === 0) this.map.build(s); for (const b of this.bots.values()) b.think(s, this.map); }
+    if (this.bots.size) { if (s.tick % 15 === 0) this.map.build(s); for (const b of this.bots.values()) b.think(s, this.map); }
     s.step();
-    for (const e of s.events) if (e[0] === "t") this.corners.get(e[1])?.push([e[2], e[3]]);
-    if (s.tick % SNAP_EVERY === 0 || s.events.some((e) => e[0] === "o" || e[0] === "t")) {
+    if (s.tick % SNAP_EVERY === 0 || s.events.some((e) => e[0] === "o")) {
       const snap = this.snapshot(s.events.length ? s.events : undefined);
       s.events = [];
       for (const m of this.here) m.send(snap);
     }
-    if (this.endAt === null && s.winner() !== null) this.endAt = this.clock + 1.6; // a breath to enjoy the last shatter
+    if (this.endAt === null && s.winner() !== null) { this.endAt = this.clock + 1.6; s.over = true; } // a breath to enjoy the last shatter
     if (this.endAt !== null && this.clock >= this.endAt) this.finish();
   }
   private snapshot(e?: Ev[]): ToClient {
     const s = this.sim!;
-    const r = s.riders.filter((q) => q.alive).map((q): Row => [q.id, round(q.x), round(q.z), q.dir, Math.round(q.speed * 100) / 100, Math.round(q.heat), (q.boost && q.heat > 0 ? 1 : 0) | (s.time < q.breakUntil ? 2 : 0) | (q.crash ? 4 : 0), q.turns]);
+    const r = s.riders.filter((q) => q.alive).map((q): Row => [q.id, round(q.x), round(q.z), round(q.yaw, 1e4), round(q.w, 1e4), round(q.bar, 1e4), round(q.speed), round(q.heat, 100), round(q.along), q.steer, (q.boost ? 1 : 0) | (s.time < q.breakUntil ? 2 : 0) | (q.slow ? 4 : 0)]);
     return e ? { t: "s", k: s.tick, h: round(s.half), r, e } : { t: "s", k: s.tick, h: round(s.half), r };
   }
 
