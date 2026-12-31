@@ -63,7 +63,7 @@ export class Bot {
     let steer = ask; const step = 5 * DT, bar = 1 - Math.exp(-step / STEER.bar), give = 1 - Math.exp(-step * STEER.build); let { x, z, yaw, w, bar: b, speed: v } = r, safe = see;
     for (let t = 0; t < see; t += step) { // the same bike in bigger steps: close enough to plan with, a fifth of the work
       if (t >= hold) steer = 0; b += (steer - b) * bar; w += (-b * turnRate(v) - w) * give; v += clamp((slow ? SPEED.slow : r.boost ? SPEED.boost : SPEED.cruise) - v, -DECEL * step * 0.7, ACCEL * step * 0.7); yaw += w * step;
-      const m = yaw - w * step * 0.5, nx = x + Math.sin(m) * v * step, nz = z + Math.cos(m) * v * step, h = sim.field.sweep(r.id, r.along, x, z, nx, nz, t < 0.15 ? 0.3 : pad); if (h) { safe = t + h.d / v; break; } x = nx; z = nz;
+      const m = yaw - w * step * 0.5, nx = x + Math.sin(m) * v * step, nz = z + Math.cos(m) * v * step, h = sim.field.sweep(r.trail.id, r.along, x, z, nx, nz, t < 0.15 ? 0.3 : pad, r.id, sim.tick + t * 60 < r.safeUntil); if (h) { safe = t + h.d / v; break; } x = nx; z = nz;
     }
     return { steer: ask, hold, safe, x, z, yaw, score: 0 };
   }
@@ -84,7 +84,7 @@ export class Bot {
       p.score -= p.hold * Math.abs(p.steer) * 15; const curl = -p.steer * this.spin - 2.2; if (curl > 0) p.score -= curl * Math.min(1, p.hold) * 55; // nobody wins by chasing their own tail // turning for its own sake costs speed
       if (prey) { const want = Math.atan2(tx - p.x, tz - p.z), gain = Math.cos(wrap(want - p.yaw)), near = clamp(90 / (far + 20), 0.3, 1.5); p.score += gain * 42 * t.hunt * near; }
       else p.score += -p.steer * this.mood * 9;
-      if (t.skim && p.safe >= t.see * 0.9 && r.heat < 70) { const n = sim.field.nearest(r.id, r.along + 30, p.x, p.z, p.yaw, 4); if (n?.glass) p.score += 16 * t.skim; }
+      if (t.skim && p.safe >= t.see * 0.9 && r.heat < 70) { const n = sim.field.nearest(r.trail.id, r.along + 30, p.x, p.z, p.yaw, 4); if (n?.glass) p.score += 16 * t.skim; }
       p.score += this.mood * p.steer * 4;
     }
     plans.sort((a, b) => b.score - a.score); let best = plans[0], slow = false;
@@ -96,7 +96,7 @@ export class Bot {
 
   private prey(sim: Sim, r: Rider) {
     let best: Rider | null = null, far = 120;
-    for (const o of sim.riders) { if (!o.alive || o.id === r.id || (sim.teams && o.team === r.team)) continue; const d = Math.hypot(o.x - r.x, o.z - r.z); if (d < far) { far = d; best = o; } }
+    for (const o of sim.riders) { if (!o.alive || o.id === r.id || sim.tick < o.safeUntil || (sim.teams && o.team === r.team)) continue; const d = Math.hypot(o.x - r.x, o.z - r.z); if (d < far) { far = d; best = o; } }
     return best;
   }
 }

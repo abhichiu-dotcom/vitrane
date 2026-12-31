@@ -39,5 +39,14 @@ export const MAX_AHEAD = 45;
 
 export const SHRINK = { start: 55, rate: 2.1, min: 34 };
 
+/** Coming back. No glass is laid while protected, so protection can't be used to attack. */
+export const RESPAWN = { wait: 3, protect: 3, /** protection may last this much longer when a wall is right in front */ grace: 0.8, retry: 0.25 };
+/** What makes a spot safe, in meters. After a few seconds without one, the second number is enough. */
+export const SAFE = { rider: [42, 26], glass: [8, 4.5], rim: [16, 12], run: [80, 60], path: [46, 26] };
+/** In modes with respawns, each rider's glass stands up to this length over all their lives. The oldest melts first. */
+export const GLASS = 340;
+
 export const COUNTDOWN = 3.2;
-export const RESULTS = 14;
+export const BREAK = 5.5; // between rounds
+export const RESULTS = 22;
+export const OVERTIME = 45;
