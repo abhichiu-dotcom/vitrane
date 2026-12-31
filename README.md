@@ -24,6 +24,8 @@ While changing the code, use `npm run dev` and open http://localhost:5173 instea
 | --- | --- |
 | `npm test` | Rules, scoring, respawns, whole matches, computer riders, live server, saved players, slow connections |
 | `npm run typecheck` | Checks types |
+| `npm run backup` | Saves every player to a file in `backups/` |
+| `npm run restore -- FILE` | Puts such a file into an empty database |
 | `npm run build:practice` | Makes `dist-practice`, a copy with no server that only offers practice |
 
 ## Controls
@@ -88,16 +90,43 @@ One server hosts both the page and the game, so there is nothing to connect. Thi
 
 To host the page somewhere else, build it with `VITE_SERVER_URL=https://your-server npm run build`, upload `dist`, and set `ALLOWED_ORIGINS` on the server to the page's address.
 
+### Where the big files come from
+
+Models, textures and sounds are about 20 MB, and Render's free plan includes 5 GB of traffic a month. So on Render, visitors get those files from [jsDelivr](https://www.jsdelivr.com), a free delivery network that serves public GitHub repositories, pinned to the commit that is running. Nothing needs setting up as long as the repository is public and smaller than 50 MB. If jsDelivr can't be reached, the browser asks the game's own server. Set `ASSETS_URL` to another address to change that, or to nothing to turn it off.
+
 ### What free hosting can't do
 
+
 - Render's free server sleeps after 15 minutes without traffic. The first visitor then waits about a minute. The game says so while it connects.
+- It includes 5 GB of traffic a month (checked December 2026). A first visit takes about 0.5 MB of it and an hour of play 12 to 17 MB for each player, so that is very roughly 300 hours of play. Without a card on file, Render switches the game off until the next month when it runs out. See Billing, Included Usage.
 - Its disk is erased whenever it sleeps or restarts. Without `DATABASE_URL`, accounts, friends, levels and leaderboards disappear too, and the game warns people on the account screen.
 - It has one location. Players far away get more delay.
-- It has not been load tested. Expect a few dozen players, not thousands. The server caps itself at 40 rooms (`MAX_ROOMS`).
+- It has a tenth of a processor core and 512 MB. How many players that carries hasn't been measured there. On a faster test machine, 160 riders in 20 matches used a fifth of a core and 140 MB. The server caps itself at 40 rooms (`MAX_ROOMS`).
+- Neon's free plan has 1 GB of storage, 100 hours of compute a month and 6 hours of history. The game lets the database sleep whenever nobody needs it.
 
 ## Settings for the server
 
-`PORT` (8787), `DATABASE_URL` (PostgreSQL), `DATABASE_FILE` (`data/vitrane.db`, used without `DATABASE_URL`), `MAX_ROOMS` (40), `ALLOWED_ORIGINS` (any).
+`PORT` (8787), `DATABASE_URL` (PostgreSQL), `DATABASE_FILE` (`data/vitrane.db`, used without `DATABASE_URL`), `MAX_ROOMS` (40), `ALLOWED_ORIGINS` (only the server's own page), `ASSETS_URL` (see above).
+
+## Backups
+
+Neon can go back 6 hours by itself on the free plan. For anything older, make your own copy once a week and before every update:
+
+```
+DATABASE_URL="postgresql://..." npm run backup
+```
+
+The file holds everyone's statistics and scrambled passwords. Keep it private and out of the repository (`backups/` is ignored). To recover, make a new empty Neon project, run `npm run restore -- backups/FILE` with its address, check it, then put that address into Render.
+
+## How it's protected
+
+- The server decides movement, crashes, scores, XP, achievements, unlocks and boards. A browser only sends which way it steers, and for which tick.
+- Every address is limited in connections, new guests, accounts, wrong passwords, wrong room codes and web requests. Every connection is limited in messages, and expensive requests count for more. Broken messages are ignored.
+- Only the game's own page may connect. The page itself may only run its own scripts.
+- A match counts once, however often it is saved. The database refuses impossible values.
+- If a match breaks, only that match stops. If the server is replaced, it saves finished matches first and tells people why they were cut off.
+- Names are checked for slurs and for posing as the people who run the game. No list catches everything.
+- Someone who plays a whole public match without touching the controls loses the seat.
 
 ## How it works
 
@@ -112,6 +141,7 @@ To host the page somewhere else, build it with `VITE_SERVER_URL=https://your-ser
 - `client/audio/score.ts` conducts the music: sections change on bar lines, a second layer swells with the danger, and the last two riders bring in the final part.
 - `server/store.ts` (SQLite) and `server/postgres.ts` keep players, sessions, friends and match results behind the same functions. `server/accounts.ts` has the hashing and the limits. If the database can't be reached, people still play, unsaved.
 - `client/game/view.ts` also films the menus: every menu is drawn over the live 3D scene, and `hall.ts` is the room for the garage, profiles and lobbies.
+- `shared/wire.ts` packs positions into bytes. They are sent 20 times a second, once per room, and take less than half the traffic of text.
 - `client/ui/` has the menus. `nav.ts` moves through them with arrow keys or a controller.
 
 To add an arena, add an entry to `shared/arenas.ts` and a sky for it. To add a color, finish, glass, light or effect, add one to `shared/progress.ts`.
@@ -145,9 +175,9 @@ Put the file in `public/audio/` and name it in `public/audio/score.json`. For ex
 - A guest lives in one browser. Clearing its data loses them unless they made an account.
 - Losing both the password and the recovery code loses the account.
 - On delays above about 200 ms, other riders can be drawn a few meters off while they start a turn. Their glass is always exact.
-- Each match with five computer riders takes about 1% of a modern processor core. A free server has a tenth of a core, so expect a handful of matches at once there.
+- The server's free plan has a tenth of a core. Expect a handful of matches at once there.
 - In teams, everyone shares two colors, so your own color only shows in the other modes.
 - Someone who changes the game's code in their browser could steer automatically. They can't change speed, position, collisions or XP.
-- Touch controls and Safari and Firefox still need testing on real devices.
+- Tested in Chrome and Firefox. In WebKit, Safari's engine, everything but sound was tested. Safari itself, Edge, phones and controllers still need testing on real devices.
 
 Built with AI assistance.

@@ -1,6 +1,6 @@
 {
   "name": "vitrane",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -10,11 +10,13 @@
     "dev": "node scripts/dev.mjs",
     "dev:client": "vite",
     "dev:server": "tsx watch server/index.ts",
-    "build": "vite build",
+    "build": "vite build && node scripts/compress.mjs",
     "start": "node --import tsx server/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
-    "build:practice": "vite build --mode practice --outDir ../dist-practice"
+    "build:practice": "vite build --mode practice --outDir ../dist-practice",
+    "backup": "node --import tsx scripts/backup.ts backup",
+    "restore": "node --import tsx scripts/backup.ts restore"
   },
   "dependencies": {
     "@fontsource-variable/saira": "^6.0.2",
