@@ -1,0 +1,14 @@
+# Lets Render set everything up from this repository (New > Blueprint).
+services:
+  - type: web
+    name: vitrane
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 22.22.0
+      - key: DATABASE_URL # paste your Neon address when Render asks
+        sync: false

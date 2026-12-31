@@ -1,0 +1,1 @@
+{ "compilerOptions": { "target": "ES2023", "lib": ["ES2023","DOM","DOM.Iterable"], "module": "ESNext", "moduleResolution": "bundler", "strict": true, "noEmit": true, "skipLibCheck": true, "jsx": "react-jsx", "allowImportingTsExtensions": true, "types": ["node","vite/client"], "resolveJsonModule": true }, "include": ["shared","server","client","tests","vite.config.ts"] }
