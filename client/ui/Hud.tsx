@@ -1,16 +1,18 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SHRINK } from "../../shared/config.ts";
 import { modes, rulesOf, teamColors, teamNames } from "../../shared/modes.ts";
 import { AWARDS, kd, type AwardId, type Card } from "../../shared/score.ts";
-import { colors, ordinal, xpFor } from "../../shared/progress.ts";
+import { ordinal, parts, partNames, xpFor } from "../../shared/progress.ts";
+import { FEATS } from "../../shared/feats.ts";
 import type { Placing } from "../../shared/protocol.ts";
 import { game, useGame } from "../game/game.ts";
 import { keyName } from "../game/settings.ts";
 import { sound } from "../audio/sound.ts";
-import { SettingsForm, clock } from "./App.tsx";
+import { SettingsForm } from "./Settings.tsx";
+import { BondButton } from "./Profile.tsx";
+import { FeatEmblem, Shards, clock, css, hexOf as tone } from "./parts.tsx";
 
 const touch = matchMedia("(pointer: coarse)").matches;
-const css = (o: Record<string, string | number>) => o as CSSProperties;
 /** Runs this part of the screen again a few times a second. */
 function useTick(ms: number) { const [, set] = useState(0); useEffect(() => { const t = setInterval(() => set((x) => x + 1), ms); return () => clearInterval(t); }, [ms]); }
 /** A number that counts up to where it's going. */
@@ -20,11 +22,14 @@ export function Num({ v }: { v: number }) {
   return <span ref={el} className="num">{at.current.toLocaleString("en-US")}</span>;
 }
 const hexOf = (id: number) => game.view?.actors.get(id)?.hex ?? "#fff", nameOf = (id: number) => game.view?.actors.get(id)?.name ?? "Rider";
+/** Computer riders say so wherever their name stands. */
+const isBot = (id: number) => game.state.room?.seats.find((s) => s.id === id)?.bot ?? false;
+const AI = ({ id }: { id: number }) => (isBot(id) ? <small className="ai" title="Computer rider">AI</small> : null);
 
 export function Hud() {
   const s = useGame(), k = s.settings.keys, w = game.world;
   const heat = useRef<HTMLDivElement>(null), speed = useRef<HTMLElement>(null), time = useRef<HTMLElement>(null), left = useRef<HTMLElement>(null), big = useRef<HTMLDivElement>(null), map = useRef<HTMLCanvasElement>(null), names = useRef<HTMLDivElement>(null), info = useRef<HTMLDivElement>(null), warn = useRef<HTMLDivElement>(null), ward = useRef<HTMLDivElement>(null);
-  const [first] = useState(() => s.profile.matches < 3);
+  const [first] = useState(() => s.profile.matches < 3 && s.settings.hints);
 
   useEffect(() => {
     let n = 0, wide = "", lastCount = -1, goAt = 0, world = game.world;
@@ -61,7 +66,7 @@ export function Hud() {
       {live && !s.board && <Standings />}
       {(s.board || s.round) && !s.results && <Board />}
       <ul className="feed">{s.feed.map((f) => <li key={f.key} className={f.text?.you || f.other?.you ? "mine" : ""}><b style={{ color: f.text?.hex }}>{f.text?.you ? "You" : f.text?.name}</b> {f.verb}{f.other && <> <b style={{ color: f.other.hex }}>{f.other.you ? "you" : f.other.name}</b></>}</li>)}</ul>
-      <div className="names" ref={names} aria-hidden="true">{w.racers.map((r) => <span key={r.id} style={{ color: hexOf(r.id) }}>{nameOf(r.id)}</span>)}</div>
+      <div className="names" ref={names} aria-hidden="true">{w.racers.map((r) => <span key={r.id} style={{ color: hexOf(r.id) }}>{nameOf(r.id)}{isBot(r.id) && <small className="ai">AI</small>}</span>)}</div>
       <div className="big" ref={big} aria-live="assertive" />
       {s.call && live && <div className="call" key={s.call.key} style={css({ "--k": s.call.hex })} role="status"><b>{s.call.big}</b><span>{s.call.small}</span></div>}
       {s.award && live && <AwardBanner key={s.award.key} id={s.award.id} />}
@@ -102,7 +107,7 @@ function Standings() {
     <ol className="stand" style={{ height: list.length * ROW }} aria-label="Standings">
       {[...list].sort((a, b) => a.id - b.id).map((c) => { const r = w.get(c.id), i = order.get(c.id)!; return (
         <li key={c.id} className={`${c.id === mine ? "me" : ""} ${r?.alive ? "" : "out"}`} style={css({ transform: `translateY(${i * ROW}px)`, "--k": hexOf(c.id) })}>
-          <em>{place.get(c.id)! + 1}</em><i /><span>{nameOf(c.id)}</span>{c.streak > 1 && <small>{c.streak}</small>}{!w.rules.timed && <Pips n={w.rules.sides ? w.sides[c.team] ?? 0 : c.rounds} of={Math.floor(w.rounds / 2) + 1} />}<b><Num v={c.score} /></b>
+          <em>{place.get(c.id)! + 1}</em><i /><span>{nameOf(c.id)}<AI id={c.id} /></span>{c.streak > 1 && <small>{c.streak}</small>}{!w.rules.timed && <Pips n={w.rules.sides ? w.sides[c.team] ?? 0 : c.rounds} of={Math.floor(w.rounds / 2) + 1} />}<b><Num v={c.score} /></b>
         </li>); })}
     </ol>
   );
@@ -120,7 +125,7 @@ function Board() {
   );
 }
 function BoardRow({ c, place }: { c: Card; place: number }) {
-  const w = game.world!, r = w.get(c.id); return <div role="row" className={`rw ${c.id === w.me?.id ? "me" : ""} ${r?.alive ? "" : "out"}`} style={css({ "--k": hexOf(c.id) })}><span><em>{place}</em><i />{nameOf(c.id)}{!w.rules.timed && !w.rules.sides && <Pips n={c.rounds} of={Math.floor(w.rounds / 2) + 1} />}</span><b><Num v={c.score} /></b><span>{c.kills}</span><span>{c.deaths}</span><span>{kd(c.kills, c.deaths)}</span><span>{c.assists}</span><span>{c.streak || "–"}</span></div>;
+  const w = game.world!, r = w.get(c.id); return <div role="row" className={`rw ${c.id === w.me?.id ? "me" : ""} ${r?.alive ? "" : "out"}`} style={css({ "--k": hexOf(c.id) })}><span><em>{place}</em><i />{nameOf(c.id)}<AI id={c.id} />{!w.rules.timed && !w.rules.sides && <Pips n={c.rounds} of={Math.floor(w.rounds / 2) + 1} />}</span><b><Num v={c.score} /></b><span>{c.kills}</span><span>{c.deaths}</span><span>{kd(c.kills, c.deaths)}</span><span>{c.assists}</span><span>{c.streak || "–"}</span></div>;
 }
 
 /** Your own score, and what just added to it. */
@@ -129,11 +134,7 @@ function Mine() {
   return <div className="own"><ul className="pops">{s.pops.map((p) => <li key={p.key} className={p.points < 0 ? "bad" : ""}><b>{p.points > 0 ? "+" : ""}{p.points}</b>{p.what}{p.who && <span>{p.who}</span>}</li>)}</ul><div className="pts"><b><Num v={c.score} /></b><span>{ordinal(Math.max(1, place))}</span></div></div>;
 }
 
-/** Each award has its own cut of glass: more shards, bigger feat. */
-export function Emblem({ id }: { id: AwardId }) {
-  const n = { 1: 3, 2: 5, 3: 8 }[AWARDS[id].big]!, seed = Object.keys(AWARDS).indexOf(id);
-  return <svg className="emblem" viewBox="-50 -50 100 100" aria-hidden="true">{Array.from({ length: n }, (_, i) => { const a = (i / n) * 360 + seed * 17, l = 40 - ((i * 7 + seed * 5) % 11), q = 9 + ((i * 5 + seed) % 5); return <path key={i} style={css({ "--i": i })} transform={`rotate(${a})`} d={`M0 -10 L${q} -${l * 0.62} L0 -${l} L-${q * 0.55} -${l * 0.7} Z`} />; })}</svg>;
-}
+export const Emblem = ({ id }: { id: AwardId }) => <Shards n={{ 1: 3, 2: 5, 3: 8 }[AWARDS[id].big]!} seed={Object.keys(AWARDS).indexOf(id)} />;
 function AwardBanner({ id }: { id: AwardId }) { const a = AWARDS[id]; return <div className={`award b${a.big}`} role="status"><Emblem id={id} /><div><b>{a.name}</b><span>{a.line}</span></div><em>+{a.points}</em></div>; }
 
 /** Out, but not for long. */
@@ -189,11 +190,12 @@ function Results() {
       <header className="hero"><div><h2>{title}</h2><p className="sub">{R.name}, {clock(r.time)}{me ? `. You came ${ordinal(me.place)}${me.won && !side ? "" : ` of ${r.placings.filter((p) => !p.left).length}`}.` : "."}</p></div>{side ? <p className="sc">{[0, 1].map((t) => <b key={t} style={{ color: teamColors[t] }}>{(r.sides[t] ?? 0).toLocaleString("en-US")}</b>)}</p> : hero && <p className="tot"><b><Count v={hero.score} /></b><span>points</span></p>}</header>
       <div className="fin" role="table" aria-label="Final standings">
         <div className="hd" role="row"><span>Rider</span><span>Score</span><span>Elim.</span><span>Crashes</span><span>Ratio</span><span>Streak</span></div>
-        {r.placings.map((p, i) => <div key={p.id} role="row" className={`rw ${p.id === room.you ? "me" : ""} ${p.left ? "out" : ""} ${i === 0 && win ? "one" : ""}`} style={css({ "--k": side || R.sides ? teamColors[p.team] : hexOf(p.id) ?? colors[p.look.color].hex, "--i": i })}>
-          <span><em>{p.place}</em><i />{p.name}{p.bot ? <small>computer</small> : p.left ? <small>left</small> : friend(p) ? <FriendButton seat={p.id} name={p.name} /> : null}{!R.timed && !R.sides && <Pips n={p.rounds} of={Math.floor(room.opts.rounds / 2) + 1} />}</span><b>{p.score.toLocaleString("en-US")}</b><span className={p.kills && p.kills === top("kills") ? "top" : ""}>{p.kills}</span><span>{p.deaths}</span><span>{kd(p.kills, p.deaths)}</span><span className={p.bestStreak > 1 && p.bestStreak === top("bestStreak") ? "top" : ""}>{p.bestStreak}</span></div>)}
+        {r.placings.map((p, i) => <div key={p.id} role="row" className={`rw ${p.id === room.you ? "me" : ""} ${p.left ? "out" : ""} ${i === 0 && win ? "one" : ""}`} style={css({ "--k": side || R.sides ? teamColors[p.team] : hexOf(p.id) ?? tone(p.look.trail), "--i": i })}>
+          <span><em>{p.place}</em><i />{p.bot ? p.name : <button className="who" disabled={room.kind === "practice"} onClick={() => game.look({ seat: p.id })}>{p.name}</button>}{p.bot ? <small className="ai">AI</small> : p.left ? <small>left</small> : friend(p) ? <AddSeat p={p} /> : null}{!R.timed && !R.sides && <Pips n={p.rounds} of={Math.floor(room.opts.rounds / 2) + 1} />}</span><b>{p.score.toLocaleString("en-US")}</b><span className={p.kills && p.kills === top("kills") ? "top" : ""}>{p.kills}</span><span>{p.deaths}</span><span>{kd(p.kills, p.deaths)}</span><span className={p.bestStreak > 1 && p.bestStreak === top("bestStreak") ? "top" : ""}>{p.bestStreak}</span></div>)}
       </div>
       {badges.length > 0 && <ul className="badges">{badges.sort((x, y) => AWARDS[y[0]].big - AWARDS[x[0]].big).map(([id, n]) => <li key={id} title={AWARDS[id].line}><Emblem id={id} />{AWARDS[id].name}{n > 1 && <b>{n}</b>}</li>)}</ul>}
-      {e && <div className="xp"><div className="lvl"><b>Level {e.after}{e.after > e.before ? ", up from " + e.before : ""}</b><em>+<Count v={e.total} /> XP</em><span className="bar"><i style={{ width: `${((e.xp - a) / (b - a)) * 100}%` }} /></span></div><ul>{e.parts.map((p) => <li key={p.label}>{p.label}<b>+{p.xp}</b></li>)}{e.points !== null && <li className="lp">Leaderboard points<b>{e.points}</b></li>}{e.bests.map((x) => <li key={x} className="lp">{x} so far</li>)}</ul></div>}
+      <Earnings />
+      {e && <div className="xp"><div className="lvl"><b>Level {e.after}{e.after > e.before ? ", up from " + e.before : ""}</b><em>+<Count v={e.total} /> XP</em><span className="bar"><i style={{ width: `${((e.xp - a) / (b - a)) * 100}%` }} /></span></div><ul>{e.parts.map((p) => <li key={p.label}>{p.label}<b>+{p.xp}</b></li>)}{e.rating && <li className="lp">Rating<b>{e.rating.rated < 5 ? `${5 - e.rating.rated} to go` : <>{e.rating.after} ({e.rating.after >= e.rating.before ? "+" : ""}{e.rating.after - e.rating.before})</>}</b></li>}{e.points !== null && <li className="lp">Leaderboard points<b>{e.points}</b></li>}{e.bests.map((x) => <li key={x} className="lp">{x} so far</li>)}</ul></div>}
       {game.isLocal && s.conn === "on" && <p className="note">Practice doesn't earn XP while you're online.</p>}
       <div className="row"><button className="go" autoFocus={!touch} onClick={() => game.rematch(!mine?.ready)}>{game.isLocal || !mine?.ready ? "Play again" : "Waiting for the others"}</button>{canMode && <button className="soft" aria-expanded={pick} onClick={() => { sound.tap(); setPick(!pick); }}>Change mode</button>}{(room.kind !== "private" || host) && <button className="soft" onClick={() => game.toLobby()}>{room.kind === "private" ? "Return to lobby" : room.kind === "practice" ? "Practice setup" : "Return to lobby"}</button>}<button className="soft" onClick={() => game.quit()}>Leave</button></div>
       {pick && <div className="modes sm">{modes.filter((m) => m.open || room.kind !== "public").map((m) => <button key={m.id} aria-pressed={m.id === room.opts.mode} onClick={() => { setPick(false); game.switchMode(m.id); }}><b>{m.name}</b><span>{m.line}</span></button>)}</div>}
@@ -203,7 +205,13 @@ function Results() {
 }
 /** Counts up once, when the results slide in. */
 function Count({ v }: { v: number }) { const [n, set] = useState(0); useEffect(() => { const t = setTimeout(() => set(v), 2300); return () => clearTimeout(t); }, [v]); return <Num v={n} />; }
-export function FriendButton({ seat, name }: { seat: number; name: string }): ReactNode { const [done, set] = useState(false); return <button className="add" disabled={done} aria-label={`Add ${name} as a friend`} onClick={() => { sound.tap(); set(true); game.send({ t: "friend", seat, v: true }); }}>{done ? "Added" : "Add friend"}</button>; }
+/** Asks someone from this match, unless you already know each other. */
+function AddSeat({ p }: { p: Placing }) { const { friends, sent } = useGame(), [done, set] = useState(false), known = friends.some((f) => f.name === p.name); return <span onClick={() => set(true)}><BondButton seat={p.id} name={p.name} bond={known ? "friend" : done || sent.some((f) => f.name === p.name) ? "sent" : "none"} /></span>; }
+/** What this match opened: achievements first, then looks. */
+function Earnings() {
+  const e = useGame().earned; if (!e || !(e.feats.length + e.unlocks.length)) return null;
+  return <ul className="won">{e.feats.map((id, i) => <li key={id} className={`b${FEATS[id].big}`} style={css({ "--i": i })}><FeatEmblem id={id} /><div><small>Achievement</small><b>{FEATS[id].name}</b><span>{FEATS[id].line}</span></div></li>)}{e.unlocks.map((u, i) => { const x = parts[u.part][u.i]; return <li key={u.part + u.i} style={css({ "--i": i + e.feats.length })}><i className="chipc" style={{ background: x.hex }} /><div><small>New in the garage</small><b>{x.name}</b><span>{u.part === "color" ? "Color" : partNames[u.part]}</span></div></li>; })}</ul>;
+}
 
 function drawMap(c: HTMLCanvasElement) {
   const w = game.world!, g = c.getContext("2d")!, R = w.arena.half, k = 170 / R, X = (x: number) => 180 - x * k, Z = (z: number) => 180 - z * k; g.clearRect(0, 0, 360, 360);
