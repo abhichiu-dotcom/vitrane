@@ -7,6 +7,7 @@ import { featOf } from "../../shared/feats.ts";
 import { AWARDS, reasonName, type AwardId, type Gain } from "../../shared/score.ts";
 import { rulesOf, type ModeId } from "../../shared/modes.ts";
 import type { AccountOp, Bond, Earned, Friend, Kind, Options, Person, Phase, Placing, PublicProfile, Seat, ToClient, ToServer } from "../../shared/protocol.ts";
+import { decode } from "../../shared/wire.ts";
 import { keyFor } from "./secret.ts";
 import { sound } from "../audio/sound.ts";
 import { loadLocal, loadSettings, read, tuningOf, write, type Action, type Settings } from "./settings.ts";
@@ -30,7 +31,7 @@ export type Results = { winner: number; placings: Placing[]; sides: number[]; ti
 export type RoundState = { winner: number; round: number; rounds: number; sides: number[]; until: number };
 type State = { screen: Screen; conn: "none" | "connecting" | "on" | "down" | /** playing in another tab */ "moved"; online: number; profile: Profile; room: RoomState | null; playing: boolean; paused: boolean; results: Results | null; round: RoundState | null; pops: Pop[]; award: Award | null; /** what your last life was worth, while you wait to come back */ life: number; board: boolean; /** goes up when someone joins or leaves */ cast: number; friends: Friend[]; asks: Person[]; sent: Person[]; myCode: string;
   /** your username, or null while you're a guest */ account: string | null; saved: boolean; keeps: boolean; crowd: { online: number; modes: Partial<Record<ModeId, number>> }; found: { q: string; people: (Person & { bond: Bond })[] } | null; card: PublicProfile | null | "gone"; invite: { from: Person; room: string; mode: ModeId; key: number } | null;
-  /** the answer to the last account request */ reply: { op: AccountOp; why: string | null; busy: boolean } | null; /** shown until you say you have written it down */ recovery: string | null; /** someone else's profile is open */ looking: boolean; next: Partial<Options> | null; earned: Earned | null; notice: string | null; feed: Feed[]; call: Call | null; settings: Settings; watching: number | null; ping: number; code: string | null; loading: number | null; broken: boolean };
+  /** the answer to the last account request */ reply: { op: AccountOp; why: string | null; busy: boolean } | null; /** shown until you say you have written it down */ recovery: string | null; /** someone else's profile is open */ looking: boolean; next: Partial<Options> | null; earned: Earned | null; notice: string | null; feed: Feed[]; call: Call | null; settings: Settings; watching: number | null; ping: number; code: string | null; loading: number | null; /** why the game can't go on: its files didn't arrive, or the graphics card gave up */ broken: "files" | "graphics" | null; /** nothing has arrived for a moment while riding */ weak: boolean };
 
 /** Empty means: the same address the page came from. "none" builds a practice-only copy. */
 const SERVER = (import.meta as unknown as { env: Record<string, string | undefined> }).env.VITE_SERVER_URL ?? "";
@@ -41,13 +42,14 @@ export const api = (path: string) => base + "/api" + path;
 
 class Game {
   state: State; view: View | null = null; world: World | null = null;
+  /** Something opaque lies over the picture, so it needn't be drawn. */ covered = false;
   /** The screen's own drawing code, called once per frame. */ hud: ((dt: number) => void) | null = null; fps = 60;
   private listeners = new Set<() => void>(); private ws: WebSocket | null = null; private tries = 0; private retry = 0; private rtts: number[] = []; private local: { room: Room; me: Member; owed: number } | null = null;
   private feedKey = 1; private lastFrame = 0; private slowFrames = 0; private level: Quality = "high"; private guard = 0; private noticeTimer = 0; private times: number[] = [];
 
   constructor() {
     const profile = loadLocal(), code = new URLSearchParams(location.search).get("room");
-    this.state = { screen: "title", conn: noServer ? "none" : "connecting", online: 0, profile, room: null, playing: false, paused: false, results: null, round: null, pops: [], award: null, life: 0, board: false, cast: 0, friends: [], asks: [], sent: [], myCode: "", account: null, saved: true, keeps: true, crowd: { online: 0, modes: {} }, found: null, card: null, invite: null, reply: null, recovery: null, looking: false, next: null, earned: null, notice: null, feed: [], call: null, settings: loadSettings(), watching: null, ping: 0, code: code ? code.toUpperCase().slice(0, 4) : null, loading: 0, broken: false };
+    this.state = { screen: "title", conn: noServer ? "none" : "connecting", online: 0, profile, room: null, playing: false, paused: false, results: null, round: null, pops: [], award: null, life: 0, board: false, cast: 0, friends: [], asks: [], sent: [], myCode: "", account: null, saved: true, keeps: true, crowd: { online: 0, modes: {} }, found: null, card: null, invite: null, reply: null, recovery: null, looking: false, next: null, earned: null, notice: null, feed: [], call: null, settings: loadSettings(), watching: null, ping: 0, code: code ? code.toUpperCase().slice(0, 4) : null, loading: 0, broken: null, weak: false };
   }
   set(p: Partial<State>) { this.state = { ...this.state, ...p }; this.listeners.forEach((f) => f()); }
   subscribe = (f: () => void) => { this.listeners.add(f); return () => void this.listeners.delete(f); };
@@ -57,9 +59,11 @@ class Game {
     if (this.begun) return; this.begun = true;
     const q = this.state.settings.quality, small = matchMedia("(pointer: coarse)").matches || (navigator.hardwareConcurrency ?? 8) <= 4;
     this.level = q === "auto" ? (small ? "medium" : "high") : q;
-    this.small = this.level === "low" || Math.min(screen.width, screen.height) < 700; sound.preload();
+    this.small = this.level === "low" || Math.min(screen.width, screen.height) < 700; 
     try { await load((loading) => this.set({ loading: Math.min(0.99, loading) }), arenas[0].id, this.small); await Promise.all(["300", "600"].map((w) => document.fonts?.load(`${w} 20px "Saira Variable"`))).catch(() => {}); this.view = new View(canvas, this.level, tuningOf(this.state.settings)); }
-    catch (e) { console.error(e); this.set({ broken: true }); return; }
+    catch (e) { console.error(e); this.set({ broken: assets.ready ? "graphics" : "files" }); this.begun = false; return; }
+    sound.preload(); // after the pictures, so they don't wait for the music
+    canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.set({ broken: "graphics" }); if (!this.local) this.ws?.close(); }); // a driver update, a laptop switching graphics cards, or too many 3D tabs
     setTimeout(() => this.set({ loading: null }), 60); for (const a of arenas.slice(1)) void sky(a.id, this.small).catch(() => {}); this.view.showOff(this.state.profile.look); this.apply();
     this.view.onOut = (r, by, cause) => {
       const a = this.view!.actors.get(r.id), b = by ? this.view!.actors.get(by.id) : null, me = this.world?.me?.id, side = (id: number, x: typeof a) => (x ? { name: x.name, hex: x.hex, you: id === me } : null);
@@ -72,8 +76,11 @@ class Game {
     };
     this.view.onGain = (l) => this.gain(l); this.view.onChange = () => this.set({ cast: this.state.cast + 1 });
     sound.music((q) => q.menu()); this.lastFrame = performance.now(); requestAnimationFrame(this.frame);
-    if (!noServer) this.connect();
+    if (!noServer) { this.connect(); document.addEventListener("visibilitychange", () => { clearTimeout(this.nap); if (document.hidden) this.nap = window.setTimeout(() => this.rest(), 10 * 60e3); else if (this.napping) { this.napping = false; this.connect(); } }); }
   }
+  private nap = 0; private napping = false;
+  /** A tab nobody has looked at for ten minutes lets go of the server. It comes back when the tab does. */
+  private rest() { const ws = this.ws; if (!ws || this.state.room) return; this.napping = true; this.ws = null; clearTimeout(this.retry); clearInterval(this.pinger); ws.close(); this.set({ conn: "down" }); }
   private apply() { const s = this.state.settings; sound.setVolume({ master: s.master, music: s.music, effects: s.effects, ambience: s.ambience }); document.documentElement.style.setProperty("--ui", String(s.ui)); document.documentElement.classList.toggle("contrast", s.contrast); document.documentElement.classList.toggle("calm", s.calm); if (this.view) { const o = this.view.opts; o.shake = s.calm ? 0 : s.shake; o.fov = s.fov; o.calm = s.calm ? 0 : 1; o.flash = s.soft ? 0.25 : 1; o.fx = s.soft ? 0.4 : 1; o.dist = s.dist; o.grip = s.grip; this.view.palette = s.palette; this.view.stage.blur = s.blur && !s.calm ? 1 : 0; this.view.stage.jolt = o.flash; } }
   change(p: Partial<Settings>) {
     const settings = { ...this.state.settings, ...p }; write("settings", settings); this.set({ settings }); this.apply();
@@ -126,15 +133,16 @@ class Game {
 
   /* ---------- connection ---------- */
 
+  private heardAt = 0; private restarted = false;
   connect() {
     clearTimeout(this.retry); if (noServer || this.ws) return;
     if (this.state.conn !== "down") this.set({ conn: "connecting" });
     let ws: WebSocket; try { ws = new WebSocket(socketUrl()); } catch { this.set({ conn: "down" }); return; }
-    this.ws = ws; const slow = setTimeout(() => ws.close(), 65000); // a sleeping free host can take a minute to wake
+    ws.binaryType = "arraybuffer"; this.ws = ws; const slow = setTimeout(() => ws.close(), 65000); // a sleeping free host can take a minute to wake
     ws.onopen = () => { clearTimeout(slow); this.tries = 0; const p = this.state.profile; ws.send(JSON.stringify({ t: "hello", token: read<string>("token") ?? undefined, name: p.name, look: p.look } satisfies ToServer)); };
-    ws.onmessage = (e) => { try { this.hear(JSON.parse(e.data)); } catch (err) { console.error(err); } };
+    ws.onmessage = (e) => { try { this.heardAt = performance.now(); this.hear(typeof e.data === "string" ? JSON.parse(e.data) : decode(e.data)); } catch (err) { console.error(err); } };
     ws.onclose = (e) => {
-      clearTimeout(slow); if (this.ws !== ws) return; this.ws = null; this.set({ conn: "down" });
+      clearTimeout(slow); if (this.ws !== ws) return; this.ws = null; if (e.code === 1012 && e.reason === "restarting") this.restarted = true; this.set({ conn: "down" });
       this.retry = window.setTimeout(() => this.connect(), Math.min(10000, 700 * 1.7 ** this.tries++) + Math.random() * 300);
     };
   }
@@ -145,7 +153,7 @@ class Game {
     switch (m.t) {
       case "hello": {
         if (m.token) write("token", m.token); this.set({ conn: "on", online: m.online, profile: m.profile, myCode: m.code, account: m.account, saved: m.saved, keeps: m.keeps }); if (!s.looking) this.view?.showOff(m.profile.look); this.ping();
-        if (s.room && !this.local) { clearTimeout(this.guard); this.guard = window.setTimeout(() => { this.quit(false); this.say("The match ended while you were away."); }, 900); }
+        if (s.room && !this.local) { clearTimeout(this.guard); this.guard = window.setTimeout(() => { this.quit(false); this.say(this.restarted ? "The game was updated, so that match had to end. Your progress is safe." : "The match ended while you were away."); this.restarted = false; }, 900); }
         else if (s.code && s.screen !== "title") { this.send({ t: "join", code: s.code }); this.dropCode(); }
         break;
       }
@@ -180,13 +188,13 @@ class Game {
         sound.ride(false); { const won = me ? me.won : true; sound.music((q) => q.finish(won)); } break;
       }
       case "earned": if (m.earned) { this.set({ earned: m.earned, profile: m.profile }); if (m.earned.after > m.earned.before) setTimeout(() => sound.level(), 900); if (m.earned.feats.length) setTimeout(() => sound.feat(Math.max(...m.earned!.feats.map((f) => featOf(f).big))), 3400); } else this.set({ profile: m.profile }); break;
-      case "left": if (this.state.room && !this.local && !this.state.playing) this.quit(false); break;
+      case "left": if (this.state.room && !this.local && (m.gone || !this.state.playing)) this.quit(false); break;
       case "no": if (m.moved) { const ws = this.ws; this.ws = null; clearTimeout(this.retry); clearInterval(this.pinger); ws?.close(); if (!this.local) this.quit(false); this.set({ conn: "moved" }); break; } // stay away until asked, or two tabs would take the seat from each other forever
         this.say(m.why); if (this.state.screen === "room" && !this.state.room) this.go("play"); break;
     }
   }
-  private ping() { clearInterval(this.pinger); const f = () => this.ws?.readyState === 1 && this.ws.send(JSON.stringify({ t: "ping", c: performance.now() } satisfies ToServer)); f(); setTimeout(f, 250); setTimeout(f, 500); this.pinger = window.setInterval(f, 2000); }
-  private pinger = 0; private lastTick = 99;
+  private ping() { clearInterval(this.pinger); const f = () => this.ws?.readyState === 1 && this.ws.send(JSON.stringify({ t: "ping", c: performance.now() } satisfies ToServer)); f(); setTimeout(f, 250); setTimeout(f, 500); this.pinger = window.setInterval(() => { if (this.world || ++this.pings % 5 === 0) f(); }, 2000); }
+  private pinger = 0; private pings = 0; private lastTick = 99;
 
   /* ---------- ways to play ---------- */
 
@@ -256,7 +264,8 @@ class Game {
     const stop = this.state.paused && !!l;
     if (l && !stop) { l.owed += dt; while (l.owed >= DT && this.local === l) { l.owed -= DT; l.room.step(); } }
     if (this.world && !stop) { pad(); this.world.control({ steer: this.steering(dt), boost: this.held.boost, slow: this.held.slow }); this.world.update(dt); }
-    view.frame(dt, stop); this.hud?.(dt);
+    if (!this.covered) view.frame(dt, stop); this.hud?.(dt);
+    const weak = !!this.world && !l && this.state.conn === "on" && !this.state.results && !this.state.round && performance.now() - this.heardAt > 700; if (weak !== this.state.weak) this.set({ weak });
     const watch = view.watching ? view.followId : null; if (watch !== this.state.watching) this.set({ watching: watch });
     if (this.world?.started && !this.state.results) { // the score follows the match: fewer riders, closer walls and more speed all raise it
       const w = this.world, f = view.focus, n = w.racers.length, gone = w.rules.timed ? 1 - (w.remaining ?? 0) / Math.max(1, (w.end ?? 1) / TICK) : n > 2 ? 1 - (w.living.length - 2) / (n - 2) : 1, T = w.remaining, last = w.rules.timed ? T !== null && T < 32 : (w.living.length <= 2 && n > 2) || (w.living.length <= 2 && w.time > 20) || w.half < w.arena.half * 0.62;

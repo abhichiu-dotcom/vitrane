@@ -54,7 +54,7 @@ export class Stage {
   }
   stand(c: THREE.Color, single: boolean) { if (this.inside) this.hall?.dress(c, single, this.time); }
   setArena(a: Arena) {
-    if (this.arena === a) return; const inside = this.inside; this.indoors(false); this.arena = a; const old = [this.sky, this.set?.group, this.floor?.mesh, this.key, this.key?.target, this.fill, this.motes]; for (const o of old) if (o) this.scene.remove(o); this.set?.dispose(); this.floor?.dispose(); this.env?.dispose(); this.key?.shadow.map?.dispose();
+    if (this.arena === a) return; const inside = this.inside; this.indoors(false); this.arena = a; const old = [this.sky, this.set?.group, this.floor?.mesh, this.key, this.key?.target, this.fill, this.motes]; for (const o of old) if (o) this.scene.remove(o); for (const o of [this.sky, this.motes]) if (o) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } this.key?.dispose(); this.set?.dispose(); this.floor?.dispose(); this.env?.dispose(); this.key?.shadow.map?.dispose();
     const tex = assets.sky.get(a.id) ?? [...assets.sky.values()][0]; world.haze.value = tex; world.hazeGain.value = a.sky.gain; world.lampC.value.set(a.sky.lamp); world.fogD.value = a.sky.fog; world.glowK.value = 1 / (a.half * 2 + 40);
     const skyMat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { ...world }, vertexShader: "varying vec3 d; void main(){ d=position; vec4 p=projectionMatrix*mat4(mat3(modelViewMatrix))*vec4(position,1.); gl_Position=p.xyww; }", fragmentShader: `varying vec3 d; ${airGLSL} void main(){ vec3 v=normalize(d); vec3 c=skyAt(v,0.); float low=smoothstep(.03,-.01,v.y); c=mix(c,skyAt(normalize(vec3(v.x,.035,v.z)),4.5),low); gl_FragColor=vec4(c,1.); }` });
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(1500, 64, 40), skyMat); this.sky.frustumCulled = false; this.sky.renderOrder = -10; this.sky.name = "sky";
@@ -67,11 +67,11 @@ export class Stage {
     const pm = new THREE.PMREMGenerator(this.gl), room = new THREE.Scene(), dome = new THREE.Mesh(new THREE.SphereGeometry(50, 48, 24), skyMat); room.add(dome); const disc = new THREE.Mesh(new THREE.CircleGeometry(49, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(a.sky.floor).multiplyScalar(0.10) })); disc.position.y = -0.8; room.add(disc);
     const lamp = new THREE.Color(a.sky.lamp), band = (y: number, h: number, gain: number, r = 24, n = 16, share = 0.8) => { for (let i = 0; i < n; i++) { const an = (i / n) * Math.PI * 2, m = new THREE.Mesh(new THREE.PlaneGeometry(((Math.PI * 2 * r) / n) * share, h), new THREE.MeshBasicMaterial({ color: lamp.clone().multiplyScalar(gain), side: THREE.DoubleSide })); m.position.set(Math.sin(an) * r, y, Math.cos(an) * r); m.lookAt(0, y, 0); room.add(m); } };
     band(2.1, 0.34, 7); band(12, 0.9, 16, 26, 8, 0.12); const soft = new THREE.Mesh(new THREE.PlaneGeometry(22, 2.4), new THREE.MeshBasicMaterial({ color: new THREE.Color(kc).multiplyScalar(5), side: THREE.DoubleSide })); soft.position.copy(this.key.userData.dir).multiplyScalar(26); soft.position.y += 4; soft.lookAt(0, 0, 0); room.add(soft);
-    this.env = pm.fromScene(room, 0, 0.1, 100); this.scene.environment = this.env.texture; pm.dispose(); room.traverse((o) => { if (o instanceof THREE.Mesh && o !== dome) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } });
+    this.env = pm.fromScene(room, 0, 0.1, 100); this.scene.environment = this.env.texture; pm.dispose(); room.traverse((o) => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); if (o !== dome) (o.material as THREE.Material).dispose(); } });
     this.pipeline(); this.indoors(inside);
   }
   private pipeline() {
-    this.composer?.dispose(); this.composer = new EffectComposer(this.gl, new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: this.q.samples })); this.composer.addPass(new RenderPass(this.scene, this.cam));
+    this.composer?.passes.forEach((p) => p.dispose()); this.composer?.dispose(); this.composer = new EffectComposer(this.gl, new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: this.q.samples })); this.composer.addPass(new RenderPass(this.scene, this.cam));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(2, 2), 0.16, 0.62, 1.05); this.bloom.enabled = this.q.bloom > 0; this.composer.addPass(new ShaderPass(clean)); this.composer.addPass(this.bloom); this.film = new ShaderPass(film); this.composer.addPass(this.film); this.resize(true);
   }
   resize(force = false) {
