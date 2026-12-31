@@ -3,10 +3,83 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Vitrane</title>
-    <meta name="description" content="Ride a wall of light through a city at dusk, pour glass behind you, and be the last one standing. Free in your browser." />
-    <meta name="theme-color" content="#1a0f1f" />
+    <title>Vitrane, an online 3D motorcycle arena game</title>
+    <meta name="description" content="Ride a motorcycle that pours a wall of glass behind it, and make everyone else hit it. Free online matches for up to eight riders, in your browser." />
+    <meta name="theme-color" content="#06080b" />
+    <meta name="vitrane-files" content="__FILES__" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Vitrane" />
+    <meta property="og:description" content="Ride a motorcycle that pours a wall of glass behind it, and make everyone else hit it. Free, in your browser." />
+    <meta property="og:image" content="__SITE__/shots/card.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A rider leans past a curved wall of violet glass at sunset" />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231a0f1f'/%3E%3Cpath d='M4 6h9l4 12-3 8z' fill='%23ff7a3c'/%3E%3Cpath d='M28 6h-8l-3 12-2 8z' fill='%23ff4f8b'/%3E%3C/svg%3E" />
   </head>
-  <body><canvas id="lake" aria-hidden="true"></canvas><div id="root"></div><script type="module" src="./main.tsx"></script></body>
+  <body>
+    <canvas id="lake" aria-hidden="true"></canvas>
+    <div id="root"></div>
+    <main id="front">
+      <section class="hero">
+        <h1>Vitrane</h1>
+        <p class="lead">Your motorcycle pours a wall of glass behind it. Make everyone else hit it.</p>
+        <button class="go start" id="start" disabled><span>Loading</span><i></i></button>
+        <p class="aside" id="aside" role="status">Free, in your browser. Nothing to install, no sign&#8209;up.</p>
+        <noscript><p class="aside">Vitrane is a 3D game and needs JavaScript. Turn it on for this site and reload the page.</p></noscript>
+        <a class="more" href="#how">How it works</a>
+      </section>
+
+      <div class="rest">
+        <section id="how" class="idea">
+          <img alt="A rider steers between a white wall and a violet wall of glass, with an orange one ahead" width="1440" height="787" data-shot="walls.webp" />
+          <div><h2>Touch any glass and you shatter</h2><p>Up to eight riders share one arena. Every bike leaves a glowing wall that curves exactly as it rode. Yours, theirs and the rim all end your run. Take a wide line, close a gap, and leave someone nowhere to go.</p></div>
+        </section>
+        <section class="idea flip">
+          <img alt="A motorcycle has just burst into glass and metal fragments" width="960" height="600" data-shot="crash.webp" />
+          <div><h2>Ride close, then spend it</h2><p>Skimming along a wall speeds you up and builds heat. Spend heat to boost ahead of someone and cut them off, or to punch one hole through a wall that was about to finish you.</p></div>
+        </section>
+
+        <section class="table">
+          <h2>Controls</h2>
+          <dl class="controls">
+            <div><dt>Steer</dt><dd><kbd>A</kbd> <kbd>D</kbd> or the arrow keys, held down</dd></div>
+            <div><dt>Boost</dt><dd><kbd>W</kbd></dd></div>
+            <div><dt>Slow down, turn tighter</dt><dd><kbd>S</kbd></dd></div>
+            <div><dt>Break through a wall</dt><dd><kbd>Space</kbd></dd></div>
+            <div><dt>Look behind, see the scores</dt><dd><kbd>C</kbd> <kbd>Tab</kbd></dd></div>
+          </dl>
+          <p class="aside">Every key can be changed. Game controllers work too. Phones do as well, held sideways, but a computer is what the game is made for.</p>
+        </section>
+
+        <section class="table">
+          <h2>Ways to play</h2>
+          <dl class="ways4">
+            <div><dt>Arcade</dt><dd>Crash and you're back in three seconds. The highest score when time runs out wins.</dd></div>
+            <div><dt>Classic</dt><dd>One life a round, best of three. The last one riding takes it.</dd></div>
+            <div><dt>Team battle</dt><dd>Orange against Blue. Your own side's glass lets you through.</dd></div>
+            <div><dt>Private room</dt><dd>Send friends a link. You pick the mode, the arena and the length.</dd></div>
+          </dl>
+        </section>
+
+        <section class="idea">
+          <img alt="A three-wheeled motorcycle pours green glass across a wet arena by moonlight" width="960" height="600" data-shot="moonlight.webp" />
+          <div><h2>Every match moves you up</h2><p>Earn XP, levels and achievements, and use them to build your bike in the garage. Climb the daily and weekly boards. Nothing is for sale, and no look makes a bike faster.</p></div>
+        </section>
+
+        <section class="table">
+          <h2>Good to know</h2>
+          <dl class="ways4">
+            <div><dt>Do I need an account?</dt><dd>No. Play as a guest right away. An account, just a username and a password, keeps your progress and lets friends find you.</dd></div>
+            <div><dt>What if nobody is online?</dt><dd>Computer riders fill the empty seats and are always marked AI. You can also practice alone.</dd></div>
+            <div><dt>Will it run on my computer?</dt><dd>On most from the last eight years or so, in an up-to-date Chrome, Edge, Firefox or Safari. It lowers its own graphics if it has to.</dd></div>
+            <div><dt>Why did the page take a minute to open?</dt><dd>The game runs on a free server that sleeps when nobody is playing. The first visitor wakes it up.</dd></div>
+          </dl>
+        </section>
+
+        <footer><button class="go start" id="again" disabled>Play</button><nav aria-label="About"><a href="./privacy.html">Privacy</a><a href="./terms.html">Terms</a><a href="https://github.com/abhichiu-dotcom/vitrane">Source code and credits</a></nav></footer>
+      </div>
+    </main>
+    <script type="module" src="./main.tsx"></script>
+  </body>
 </html>
