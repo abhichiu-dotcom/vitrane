@@ -45,7 +45,8 @@ export type ToClient =
   /** the answer to an account request. A new token means: come back as this player. */
   | { t: "account"; op: AccountOp; why?: string; token?: string | null; /** shown once, to get back in without the password */ recovery?: string }
   | { t: "pong"; c: number }
-  | { t: "left" }
+  /** gone: the match itself broke or left you behind, so don't wait for its results */
+  | { t: "left"; gone?: true }
   | { t: "no"; why: string; /** the same player went on in another tab. Said in words because hosts may not pass on a close code. */ moved?: true };
 
 export type ToServer =

@@ -17,7 +17,7 @@ import { isMode, lengths, roundCounts, rulesOf } from "./modes.ts";
 import { fresh, levelOf, plainLook, type Look, type Outcome, type Profile } from "./progress.ts";
 import type { Kind, Options, Phase, Placing, Row, ToClient, ToServer } from "./protocol.ts";
 
-export type Member = { id: number; profile: Profile; team: number; bot: boolean; ready: boolean; away: number | null; joined: number; wins: number; guest: boolean; send: (m: ToClient) => void };
+export type Member = { id: number; profile: Profile; team: number; bot: boolean; ready: boolean; away: number | null; joined: number; wins: number; guest: boolean; /** touched anything since the last match began */ awake: boolean; send: (m: ToClient) => void };
 type Go = Extract<ToClient, { t: "go" }>;
 
 const botNames = ["Sable", "Cullet", "Marver", "Punty", "Gaffer", "Lehr", "Frit", "Tessera", "Quill", "Ingot", "Prunt", "Batch"];
@@ -36,6 +36,7 @@ export class Room {
   onResult: (m: Member, o: Outcome, match: number) => void = () => {};
 
   onKick: (m: Member) => void = () => {};
+  /** Someone rode a whole public match without touching anything. */ onIdle: (m: Member) => void = () => {};
 
   private clock = 0; private left = 0; private startAt: number | null = null; private until = 0; private endAt: number | null = null; private end: number | null = null; private overtime = false; private played = 0;
   private round = 0; private sideRounds: number[] = []; private started = 0; private match = 0; private paid = new Set<number>(); private entrants = 0; /** the real riders of a ranked match, with their rating when it began */ private ranked = new Map<number, { rating: number; team: number }>(); private gone = new Map<number, { name: string; look: Look; bot: boolean }>();
@@ -57,7 +58,7 @@ export class Room {
   /* ---------- people ---------- */
 
   add(profile: Profile, send: Member["send"], guest = false): Member {
-    const m: Member = { id: this.ids++, profile, team: this.smallTeam(), bot: false, ready: false, away: null, joined: this.clock, wins: 0, guest, send };
+    const m: Member = { id: this.ids++, profile, team: this.smallTeam(), bot: false, ready: false, away: null, joined: this.clock, wins: 0, guest, awake: true, send };
     this.members.push(m); this.empty = 0;
     if (this.kind === "public" && this.phase === "lobby" && this.enough) this.startAt = Math.min(this.startAt ?? Infinity, this.clock + (this.here.length > 1 ? 6 : 9));
     if (this.rules.respawn && this.sim && this.phase === "live" && this.endAt === null) this.dropIn(m);
@@ -88,6 +89,7 @@ export class Room {
 
   handle(m: Member, msg: ToServer) {
     const sim = this.phase === "live" ? this.sim : null, host = m === this.host && this.kind !== "public";
+    if (msg.t !== "in" || msg.s || msg.b || msg.d) m.awake = true;
     switch (msg.t) {
       case "in": (this.phase === "countdown" ? this.sim : sim)?.input(m.id, Number(msg.s), !!msg.b, !!msg.d, Number(msg.k) || 0); break;
       case "break": sim?.breaker(m.id); break;
@@ -123,6 +125,7 @@ export class Room {
       case "live": this.play(); break;
       case "break": if (this.clock >= this.until) this.startRound(); break;
       case "over": {
+        if (this.kind === "public" && this.clock >= this.until) for (const m of this.here) if (!m.awake) { this.onIdle(m); this.leave(m); } // an empty chair would only make the next match worse
         const all = this.here.length > 0 && this.here.every((m) => m.ready);
         if (all || this.clock >= this.until) { if (this.kind === "public" && !this.enough) this.toLobby(); else if (this.kind === "public" || all) this.begin(); else this.toLobby(); }
       }
@@ -138,8 +141,8 @@ export class Room {
     const people = this.here.slice(0, MAX_RIDERS), sides = this.rules.sides; if (sides && this.kind === "public") people.forEach((m, i) => (m.team = i % 2));
     let bots = Math.min(this.opts.bots, MAX_RIDERS - people.length); if (people.length + bots < 2) bots = 1; if (sides && (people.length + bots) % 2 && people.length + bots < MAX_RIDERS) bots++;
     const from = Math.floor(Math.random() * botNames.length);
-    for (let i = 0; i < bots; i++) { const id = this.ids++, k = from + i; this.members.push({ id, bot: true, team: this.smallTeam(), ready: true, away: null, joined: this.clock, wins: 0, guest: false, send: () => {}, profile: { ...fresh(botNames[k % botNames.length]), look: lookFor(k) } }); }
-    this.match++; this.round = 0; this.sideRounds = Array(Math.max(1, sides)).fill(0); this.paid.clear(); this.ranked.clear(); if (this.kind === "public") for (const m of people) this.ranked.set(m.id, { rating: m.profile.rating, team: m.team }); this.started = this.clock; this.tally = new Tally(this.rules); this.startRound();
+    for (let i = 0; i < bots; i++) { const id = this.ids++, k = from + i; this.members.push({ id, bot: true, team: this.smallTeam(), ready: true, away: null, joined: this.clock, wins: 0, guest: false, awake: true, send: () => {}, profile: { ...fresh(botNames[k % botNames.length]), look: lookFor(k) } }); }
+    this.match++; this.round = 0; for (const m of people) m.awake = false; this.sideRounds = Array(Math.max(1, sides)).fill(0); this.paid.clear(); this.ranked.clear(); if (this.kind === "public") for (const m of people) this.ranked.set(m.id, { rating: m.profile.rating, team: m.team }); this.started = this.clock; this.tally = new Tally(this.rules); this.startRound();
   }
 
   /** Everyone gets a fresh bike and an empty arena. Scores carry over from round to round. */
