@@ -175,7 +175,8 @@ async function tellFriends(c: Client) { const on = new Set([...clients].map((x) 
 /* ---------- the clock ---------- */
 
 let last = performance.now(), owed = 0;
-const loop = setInterval(() => {
+/** Runs after waiting messages have been read. Otherwise a server that was held up for a moment would play the missed time without the controls people sent for it. */
+const turn = () => {
   const now = performance.now();
   owed = Math.min(0.25, owed + (now - last) / 1000); last = now;
   while (owed >= DT) {
@@ -183,7 +184,8 @@ const loop = setInterval(() => {
     for (const r of rooms.values()) { try { r.step(); } catch (e) { console.error("room failed", r.code, e); rooms.delete(r.code); } }
   }
   for (const [code, r] of rooms) if (r.empty > 30) rooms.delete(code);
-}, 1000 / 120);
+};
+const loop = setInterval(() => setImmediate(turn), 1000 / 120);
 const second = setInterval(() => { for (const c of clients) c.tokens = Math.min(60, c.tokens + 40); }, 1000);
 const beat = setInterval(() => { for (const c of clients) { if (!c.alive) { c.ws.terminate(); continue; } c.alive = false; c.ws.ping(); } }, 15000);
 
