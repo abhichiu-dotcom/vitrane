@@ -1,8 +1,8 @@
 # Vitrane
 
-An online 3D game for up to 8 riders. You cross a mirrored lake on a motorcycle that pours a wall of glass behind it. Touch any glass and you shatter. The last one riding wins.
+An online 3D game for up to 8 riders. You cross a rain-wet arena on a motorcycle that pours a wall of glass behind it. Touch any glass and you shatter. The last one riding wins.
 
-The name, bikes, arenas, art, music and sound are all original. They are made by the scripts in `art/`, so nothing needs a license.
+The name, bikes, arenas, art, music and sound are all original and made by the scripts in `art/`. The orchestra in the score is played with the MuseScore General sound library, which is free to use under the MIT license. See `CREDITS.md`.
 
 ## Run it on your computer
 
@@ -28,9 +28,9 @@ While changing the code, use `npm run dev` and open http://localhost:5173 instea
 
 ## Controls
 
-A and D (or arrows) turn, W boosts, S slows, Space breaks through one wall, C looks behind, Esc opens the menu. All but Esc can be changed in Settings. On a phone, tap the left or right half of the screen.
+Hold A or D (or the arrows) to lean into a turn. W boosts, S slows for a tighter turn, Space breaks through one wall, C looks behind, Esc opens the menu. All but Esc can be changed in Settings. On a phone, hold the left or right half of the screen. Game controllers work too: left stick, triggers, bottom face button.
 
-Riding close to glass speeds you up and fills your heat. Boosting and breaking spend it. After 55 seconds the edge of the lake closes in.
+Riding close to glass speeds you up and fills your heat. Boosting and breaking spend it. After 55 seconds the edge of the arena closes in.
 
 ## Put it online for free
 
@@ -66,10 +66,13 @@ To host the page somewhere else, build it with `VITE_SERVER_URL=https://your-ser
 ## How it works
 
 - `shared/` holds the rules, computer riders, arenas, unlocks and rooms. The same code runs on the server online and in the browser for practice.
-- `server/` runs every online match 60 times a second and sends 20 updates a second. It decides all collisions, results and XP. Browsers only send key presses and where a turn happened, and the server checks that.
-- `client/game/world.ts` hides the delay: your turns happen at once and are corrected if the server disagrees.
-- `client/game/bike.ts` adds weight: turning inertia, lean, suspension, squat and the rider's movement. It only affects how a bike looks. The rules in `shared/sim.ts` stay simple and exact, because every player's screen has to agree with the server.
-- `client/game/surface.ts` is the one physically based material used by every solid object. `floor.ts` adds reflections that blur with roughness. `trail.ts` draws all trails in one call and also paints their light onto a map that lights the floor, walls and bikes.
+- `server/` runs every online match 60 times a second and sends 20 updates a second. It decides all collisions, results and XP. Browsers only send what the player is holding down and the tick it is for, and the server checks that.
+- `drive()` in `shared/sim.ts` is the motorcycle: handlebar, turning rate with inertia, an arc that widens with speed, thrust and braking. The server, your own prediction and the guess about where everyone else is all call that one function.
+- `shared/trail.ts` holds the trails: smooth curves through points that know their heading. The server lays the points, collisions are tested against them on a grid, and the client draws the same curve.
+- `client/game/world.ts` hides the delay. Your clock runs just far enough ahead that your controls reach the server before the tick they are for. Each update is replayed up to that clock, so your own bike normally matches the server exactly.
+- `client/game/bike.ts` dresses the ride: the bank follows from speed and turning rate as on a real motorcycle, power and brakes shift the weight, and the rider moves first. Position and heading come from the rules.
+- `client/game/surface.ts` is the one physically based material used by every solid object. `floor.ts` adds reflections that blur with roughness. `trail.ts` uploads each stretch of glass once and also paints its light onto a map that lights the floor, walls and bikes.
+- `client/audio/score.ts` conducts the music: sections change on bar lines, a second layer swells with the danger, and the last two riders bring in the final part.
 - `client/ui/` has the menus.
 
 To add an arena, add an entry to `shared/arenas.ts` and a sky for it. To add a color, glass or light, add one to `shared/progress.ts`.
@@ -85,18 +88,24 @@ The finished files are already in `public/`, so you only need this to change the
 | `art/arena.py`, `export_arena.py` | Barriers, galleries, ribs, piers, breakwaters |
 | `art/pano.py`, `pack_sky.py` | The path-traced skylines, which also light the game |
 | `art/textures.py` | Stone, metal, carbon and fabric |
-| `art/sound.py`, `music.py` | Every sound and the score |
+| `art/sound.py` | Engines, impacts, menus, ambience |
+| `art/score.py` | The score. Also needs `pip install mido`, FluidSynth and the MuseScore General sound library (`apt install fluidsynth musescore-general-soundfont`) |
+
+## Using a licensed track
+
+Put the file in `public/audio/` and name it in `public/audio/score.json`. For example, `"race": { "files": ["mytrack"], "loop": true, "gain": 0.8 }` replaces all the race music, and `menu`, `lobby`, `victory` and `defeat` can be replaced the same way. Only publish music you have the rights to.
 
 ## Status
 
-**Done:** free for all, teams, private rooms with codes and invite links, matchmaking that fills seats with computer riders, practice at three levels, countdown, ready, rematch, spectating, reconnecting within 25 seconds, levels, XP, streaks, leaderboards, records, 3 bikes, 10 colors, 4 kinds of glass, 3 lights, 3 arenas, 4 graphics levels plus automatic, key changes, touch controls, positional engine sound, and music that follows the match.
+**Done:** free for all, teams, private rooms with codes and invite links, matchmaking that fills seats with computer riders, practice at three levels, countdown, ready, rematch, spectating, reconnecting within 25 seconds, levels, XP, streaks, leaderboards, records, 3 bikes, 10 colors, 4 kinds of glass, 3 lights, 3 arenas, 4 graphics levels plus automatic, key changes, touch and controller support, positional sound, and music that follows the match.
 
-**Not built:** accounts with passwords (a player is tied to one browser), friends lists, chat, ranked matching by skill, gamepads, more than one server.
+**Not built:** accounts with passwords (a player is tied to one browser), friends lists, chat, ranked matching by skill, more than one server.
 
 **Known limits:**
 - The first visit downloads about 20 MB.
 - Clearing browser data loses that player, because there is no login to recover it.
-- On delays above about 200 ms, other riders visibly jump when they turn.
+- On delays above about 200 ms, other riders can be drawn a few meters off while they start a turn. Their glass is always exact.
+- Each match with five computer riders takes about 1% of a modern processor core. A free server has a tenth of a core, so expect a handful of matches at once there.
 - In teams, everyone shares two colors, so your own color only shows in free for all.
 - Someone who changes the game's code in their browser could steer automatically. They can't change speed, position, collisions or XP.
 - Touch controls and Safari and Firefox still need testing on real devices.
