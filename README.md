@@ -2,7 +2,7 @@
 
 An online 3D game for up to 8 riders. You cross a mirrored lake on a motorcycle that pours a wall of glass behind it. Touch any glass and you shatter. The last one riding wins.
 
-The name, bikes, arenas, art and sound are all original. Everything is drawn and synthesized in code, so there are no asset files to license.
+The name, bikes, arenas, art, music and sound are all original. They are made by the scripts in `art/`, so nothing needs a license.
 
 ## Run it on your computer
 
@@ -68,17 +68,33 @@ To host the page somewhere else, build it with `VITE_SERVER_URL=https://your-ser
 - `shared/` holds the rules, computer riders, arenas, unlocks and rooms. The same code runs on the server online and in the browser for practice.
 - `server/` runs every online match 60 times a second and sends 20 updates a second. It decides all collisions, results and XP. Browsers only send key presses and where a turn happened, and the server checks that.
 - `client/game/world.ts` hides the delay: your turns happen at once and are corrected if the server disagrees.
-- `client/game/` also has the bikes, glass, water, sky and camera. `client/audio/` makes the sound. `client/ui/` has the menus.
+- `client/game/bike.ts` adds weight: turning inertia, lean, suspension, squat and the rider's movement. It only affects how a bike looks. The rules in `shared/sim.ts` stay simple and exact, because every player's screen has to agree with the server.
+- `client/game/surface.ts` is the one physically based material used by every solid object. `floor.ts` adds reflections that blur with roughness. `trail.ts` draws all trails in one call and also paints their light onto a map that lights the floor, walls and bikes.
+- `client/ui/` has the menus.
 
-To add an arena, add an entry to `shared/arenas.ts`. To add a color, glass or light, add one to `shared/progress.ts`.
+To add an arena, add an entry to `shared/arenas.ts` and a sky for it. To add a color, glass or light, add one to `shared/progress.ts`.
+
+## The art
+
+The finished files are already in `public/`, so you only need this to change them. It uses Blender as a Python module, so Blender itself doesn't have to be installed: `pip install bpy scipy scikit-image pillow` (Python 3.13) and ffmpeg. The scripts write to fixed folders at the top of each file, so change those first.
+
+| Script | Makes |
+| --- | --- |
+| `art/heron.py`, `scarab.py`, `lancet.py`, `rider.py` | The three bikes and the rider, from `kit.py` and `bits.py` |
+| `art/export.py`, `contact.py`, `pack.mjs` | Baked shading, three detail levels, contact shadows, compressed models |
+| `art/arena.py`, `export_arena.py` | Barriers, galleries, ribs, piers, breakwaters |
+| `art/pano.py`, `pack_sky.py` | The path-traced skylines, which also light the game |
+| `art/textures.py` | Stone, metal, carbon and fabric |
+| `art/sound.py`, `music.py` | Every sound and the score |
 
 ## Status
 
-**Done:** free for all, teams, private rooms with codes and invite links, matchmaking that fills seats with computer riders, practice at three levels, countdown, ready, rematch, spectating, reconnecting within 25 seconds, levels, XP, streaks, leaderboards, records, 3 bikes, 10 colors, 4 kinds of glass, 3 lights, 3 arenas, 3 graphics levels plus automatic, key changes, touch controls, synthesized sound and music.
+**Done:** free for all, teams, private rooms with codes and invite links, matchmaking that fills seats with computer riders, practice at three levels, countdown, ready, rematch, spectating, reconnecting within 25 seconds, levels, XP, streaks, leaderboards, records, 3 bikes, 10 colors, 4 kinds of glass, 3 lights, 3 arenas, 4 graphics levels plus automatic, key changes, touch controls, positional engine sound, and music that follows the match.
 
 **Not built:** accounts with passwords (a player is tied to one browser), friends lists, chat, ranked matching by skill, gamepads, more than one server.
 
 **Known limits:**
+- The first visit downloads about 20 MB.
 - Clearing browser data loses that player, because there is no login to recover it.
 - On delays above about 200 ms, other riders visibly jump when they turn.
 - In teams, everyone shares two colors, so your own color only shows in free for all.
