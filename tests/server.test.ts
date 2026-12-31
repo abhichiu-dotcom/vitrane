@@ -80,3 +80,7 @@ test("junk messages don't hurt anything", async () => {
   for (let i = 0; i < 150; i++) a.ws.send('{"t":"ping","c":1}'); await new Promise((r) => setTimeout(r, 300)); assert.ok(a.got.filter((m) => m.t === "pong").length < 80, "floods are cut off");
   assert.equal((await (await fetch(`http://localhost:${PORT}/api/health`)).json() as any).ok, true); assert.equal((await fetch(`http://localhost:${PORT}/..%2f..%2fetc/passwd`)).headers.get("content-type")?.includes("text/plain"), false); a.ws.close();
 });
+test("opening a second tab: the first is told in words to stop, and the match moves over", async () => {
+  const a = new P("Tabs"); await a.wait("hello"); a.say({ t: "create", opts: { mode: "arcade", bots: 2 } }); const room = await a.wait("room"); a.say({ t: "start" }); await a.wait("s");
+  const b = new P("Tabs", a.token); await b.wait("hello"); assert.ok((await a.wait("no")).moved); assert.equal((await b.wait("room")).code, room.code); await b.wait("s"); assert.equal(a.got.findLastIndex((m) => m.t === "no"), a.got.length - 1, "nothing after the goodbye"); b.ws.close();
+});
