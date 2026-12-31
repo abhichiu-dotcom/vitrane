@@ -29,7 +29,7 @@ export const AWARDS: Record<AwardId, { name: string; line: string; points: numbe
 export type Reason = AwardId | "kill" | "assist" | "survive" | "round" | "match" | "betray";
 export const reasonName = (r: Reason) => (r in AWARDS ? AWARDS[r as AwardId].name : { kill: "Elimination", assist: "Assist", survive: "Survival", round: "Round won", match: "Match won", betray: "Your own side" }[r as "kill"]);
 
-export type Card = { id: number; team: number; score: number; kills: number; deaths: number; assists: number; streak: number; bestStreak: number; rounds: number; /** seconds ridden */ time: number; awards: Partial<Record<AwardId, number>>; left: boolean };
+export type Card = { id: number; team: number; score: number; kills: number; deaths: number; assists: number; streak: number; bestStreak: number; rounds: number; /** seconds ridden */ time: number; /** longest single life, in seconds */ life: number; awards: Partial<Record<AwardId, number>>; left: boolean };
 /** What travels: id, team, score, kills, deaths, assists, streak, best streak, rounds, left */
 export type CardRow = [number, number, number, number, number, number, number, number, number, 0 | 1];
 export type Gain = [id: number, points: number, why: Reason, other: number];
@@ -38,7 +38,7 @@ type Inner = Card & { bornAt: number; /** time up to here is already in the book
 export class Tally {
   cards = new Map<number, Inner>(); /** since the last drain() */ gains: Gain[] = []; private dirty = new Set<number>(); private blood = false;
   constructor(public rules: Rules) {}
-  enter(id: number, team: number, now: number) { let c = this.cards.get(id); if (c) { c.bornAt = c.clockAt = now; c.paid = 0; c.team = team; c.left = false; } else { c = { id, team, score: 0, kills: 0, deaths: 0, assists: 0, streak: 0, bestStreak: 0, rounds: 0, time: 0, awards: {}, left: false, bornAt: now, clockAt: now, paid: 0, row: [], nemesis: -1, people: 0, minute: false }; this.cards.set(id, c); } this.dirty.add(id); }
+  enter(id: number, team: number, now: number) { let c = this.cards.get(id); if (c) { c.bornAt = c.clockAt = now; c.paid = 0; c.team = team; c.left = false; } else { c = { id, team, score: 0, kills: 0, deaths: 0, assists: 0, streak: 0, bestStreak: 0, rounds: 0, time: 0, life: 0, awards: {}, left: false, bornAt: now, clockAt: now, paid: 0, row: [], nemesis: -1, people: 0, minute: false }; this.cards.set(id, c); } this.dirty.add(id); }
   leave(id: number) { const c = this.cards.get(id); if (c) { c.left = true; this.dirty.add(id); } }
   /** Back on the bike, or a new round. */
   born(id: number, now: number) { const c = this.cards.get(id); if (c) { c.bornAt = c.clockAt = now; c.paid = 0; } }
@@ -66,14 +66,14 @@ export class Tally {
       }
       for (const id of o.helped) { const h = this.cards.get(id); if (h && !h.left && id !== o.by && id !== o.id && !(this.rules.sides && h.team === v.team)) { h.assists++; this.give(h, POINTS.assist, "assist", v.id); } }
     }
-    for (const o of list) { const v = this.cards.get(o.id); if (!v) continue; v.time += Math.max(0, now - v.clockAt); v.clockAt = now; if (o.cause !== "left") v.deaths++; v.streak = 0; this.dirty.add(v.id); }
+    for (const o of list) { const v = this.cards.get(o.id); if (!v) continue; v.time += Math.max(0, now - v.clockAt); v.clockAt = now; v.life = Math.max(v.life, now - v.bornAt); if (o.cause !== "left") v.deaths++; v.streak = 0; this.dirty.add(v.id); }
   }
   /** Points for staying on the bike. Call it with everyone who is riding. */
   survive(ids: Iterable<number>, now: number) {
     for (const id of ids) { const c = this.cards.get(id); if (!c) continue; const n = Math.floor((now - c.bornAt) / POINTS.surviveEvery); if (n > c.paid) { c.paid = n; this.give(c, POINTS.survive, "survive"); } if (!c.minute && now - c.bornAt >= 60) { c.minute = true; this.award(c, "survivor"); } }
   }
   /** Ends the current life for the books without it being a death. */
-  rest(ids: Iterable<number>, now: number) { for (const id of ids) { const c = this.cards.get(id); if (c) { c.time += Math.max(0, now - c.clockAt); c.clockAt = now; } } }
+  rest(ids: Iterable<number>, now: number) { for (const id of ids) { const c = this.cards.get(id); if (c) { c.time += Math.max(0, now - c.clockAt); c.clockAt = now; c.life = Math.max(c.life, now - c.bornAt); } } }
 
   roundWon(ids: number[]) { for (const id of ids) { const c = this.cards.get(id); if (c) { c.rounds++; this.give(c, POINTS.round, "round"); } } }
   /** Best first. Rounds decide before points where there are rounds. Ties go to more eliminations, then fewer crashes. */

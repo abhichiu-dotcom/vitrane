@@ -14,18 +14,19 @@ import { Bot, Map2D, type Skill } from "./ai.ts";
 import { Sim, round, type Ev } from "./sim.ts";
 import { Tally, type Card } from "./score.ts";
 import { isMode, lengths, roundCounts, rulesOf } from "./modes.ts";
-import { fresh, levelOf, type Look, type Outcome, type Profile } from "./progress.ts";
+import { fresh, levelOf, plainLook, type Look, type Outcome, type Profile } from "./progress.ts";
 import type { Kind, Options, Phase, Placing, Row, ToClient, ToServer } from "./protocol.ts";
 
-export type Member = { id: number; profile: Profile; team: number; bot: boolean; ready: boolean; away: number | null; joined: number; wins: number; send: (m: ToClient) => void };
+export type Member = { id: number; profile: Profile; team: number; bot: boolean; ready: boolean; away: number | null; joined: number; wins: number; guest: boolean; send: (m: ToClient) => void };
 type Go = Extract<ToClient, { t: "go" }>;
 
 const botNames = ["Sable", "Cullet", "Marver", "Punty", "Gaffer", "Lehr", "Frit", "Tessera", "Quill", "Ingot", "Prunt", "Batch"];
-const lookFor = (i: number): Look => ({ bike: i % 3, color: (i * 3 + 1) % 10, glass: i % 4, glow: i % 3 });
+const lookFor = (i: number): Look => ({ ...plainLook((i * 3 + 1) % 10), bike: i % 3, wheels: (i * 5 + 2) % 10, paint: i % 3, glass: i % 4, glow: i % 3 });
 /** How many riders a match between strangers has. Computer riders make up the difference. */
 const FULL = 6;
 
 export class Room {
+  /** Real riders only: the match waits for a second person instead of filling up. */ people = false;
   members: Member[] = [];
   phase: Phase = "lobby";
   opts: Options = { mode: "classic", arena: arenas[0].id, bots: 5, skill: "normal", minutes: 5, rounds: 3, friendly: false };
@@ -34,8 +35,10 @@ export class Room {
   /** Called once per person and match: when it ends, or when they leave a match that is still running. */
   onResult: (m: Member, o: Outcome, match: number) => void = () => {};
 
+  onKick: (m: Member) => void = () => {};
+
   private clock = 0; private left = 0; private startAt: number | null = null; private until = 0; private endAt: number | null = null; private end: number | null = null; private overtime = false; private played = 0;
-  private round = 0; private sideRounds: number[] = []; private started = 0; private match = 0; private paid = new Set<number>(); private entrants = 0; private gone = new Map<number, { name: string; look: Look; bot: boolean }>();
+  private round = 0; private sideRounds: number[] = []; private started = 0; private match = 0; private paid = new Set<number>(); private entrants = 0; /** the real riders of a ranked match, with their rating when it began */ private ranked = new Map<number, { rating: number; team: number }>(); private gone = new Map<number, { name: string; look: Look; bot: boolean }>();
   private bots = new Map<number, Bot>(); private map = new Map2D(); private ids = 1; private arenaTurn = Math.floor(Math.random() * arenas.length);
 
   constructor(public code: string, public kind: Kind, opts: Partial<Options> = {}) { this.setOpts(opts); }
@@ -43,6 +46,7 @@ export class Room {
   get rules() { return rulesOf(this.opts.mode); }
   get humans() { return this.members.filter((m) => !m.bot); }
   get here() { return this.humans.filter((m) => m.away === null); }
+  /** Between strangers, enough people are here to begin. */ get enough() { return this.here.length > (this.people ? 1 : 0); }
   get host() { return this.here[0] ?? this.humans[0]; }
   get open() { return this.humans.length < MAX_RIDERS; }
   /** Seconds until the clock runs out. Null when there is no clock. */
@@ -52,10 +56,10 @@ export class Room {
 
   /* ---------- people ---------- */
 
-  add(profile: Profile, send: Member["send"]): Member {
-    const m: Member = { id: this.ids++, profile, team: this.smallTeam(), bot: false, ready: false, away: null, joined: this.clock, wins: 0, send };
+  add(profile: Profile, send: Member["send"], guest = false): Member {
+    const m: Member = { id: this.ids++, profile, team: this.smallTeam(), bot: false, ready: false, away: null, joined: this.clock, wins: 0, guest, send };
     this.members.push(m); this.empty = 0;
-    if (this.kind === "public" && this.phase === "lobby") this.startAt = Math.min(this.startAt ?? Infinity, this.clock + (this.here.length > 1 ? 6 : 9));
+    if (this.kind === "public" && this.phase === "lobby" && this.enough) this.startAt = Math.min(this.startAt ?? Infinity, this.clock + (this.here.length > 1 ? 6 : 9));
     if (this.rules.respawn && this.sim && this.phase === "live" && this.endAt === null) this.dropIn(m);
     this.tell(); if (this.sim && this.phase !== "lobby") this.catchUp(m);
     return m;
@@ -64,7 +68,7 @@ export class Room {
   private dropIn(m: Member) {
     const s = this.sim!, riding = s.riders.filter((r) => !r.left), bot = this.members.filter((x) => x.bot && (!this.rules.sides || x.team === this.fewerPeople())).at(-1) ?? this.members.filter((x) => x.bot).at(-1);
     if (bot && riding.length >= FULL) { m.team = bot.team; this.forget(bot); } else if (riding.length >= MAX_RIDERS) return;
-    s.join({ id: m.id, team: m.team, bot: false }); this.tally!.enter(m.id, m.team, s.time); this.entrants++;
+    s.join({ id: m.id, team: m.team, bot: false }); this.tally!.enter(m.id, m.team, s.time); this.entrants++; if (this.kind === "public" && s.time < 45) this.ranked.set(m.id, { rating: m.profile.rating, team: m.team }); // someone who drops in later plays for points, not for their rating
   }
   private fewerPeople() { const n = [0, 0]; for (const m of this.humans) n[m.team]++; return n[0] <= n[1] ? 0 : 1; }
   /** Takes someone out of the match and the room, but keeps their name for the scoreboard. */
@@ -91,6 +95,7 @@ export class Room {
       case "team": if (this.phase === "lobby" && this.kind !== "public" && (msg.team === 0 || msg.team === 1)) { m.team = msg.team; this.tell(); } break;
       case "opts": if (host && (this.phase === "lobby" || this.phase === "over")) { this.setOpts(msg.opts ?? {}); this.tell(); } break;
       case "start": if (host && (this.phase === "lobby" || this.phase === "over")) this.begin(); break;
+      case "kick": { const x = host && this.phase === "lobby" ? this.humans.find((q) => q.id === msg.seat && q !== m) : null; if (x) { this.onKick(x); this.leave(x); } break; }
       case "lobby": if (host && this.phase === "over") this.toLobby(); break;
     }
   }
@@ -112,14 +117,14 @@ export class Room {
     for (const m of [...this.humans]) if (m.away !== null && this.clock - m.away > 25) this.leave(m);
     switch (this.phase) {
       case "lobby":
-        if (this.startAt !== null && !this.here.length) this.startAt = null;
+        if (this.startAt !== null && !this.enough) { this.startAt = null; this.tell(); }
         if (this.startAt !== null && (this.clock >= this.startAt || (this.here.length > 1 && this.here.every((m) => m.ready)))) this.begin(); break;
       case "countdown": if ((this.left -= DT) <= 0) { this.phase = "live"; this.tell(); } break;
       case "live": this.play(); break;
       case "break": if (this.clock >= this.until) this.startRound(); break;
       case "over": {
         const all = this.here.length > 0 && this.here.every((m) => m.ready);
-        if (all || this.clock >= this.until) { if (this.kind === "public" || all) this.begin(); else this.toLobby(); }
+        if (all || this.clock >= this.until) { if (this.kind === "public" && !this.enough) this.toLobby(); else if (this.kind === "public" || all) this.begin(); else this.toLobby(); }
       }
     }
   }
@@ -129,12 +134,12 @@ export class Room {
   /** Starts a match: seats, sides, computer riders and a clean scoreboard. */
   begin() {
     this.phase = "lobby"; this.stop(); if (!this.here.length) { this.startAt = null; return; }
-    if (this.kind === "public") { this.opts.arena = arenas[this.arenaTurn++ % arenas.length].id; this.opts.bots = Math.max(0, FULL - this.here.length); this.opts.skill = "normal"; this.opts.minutes = 5; this.opts.rounds = 3; this.opts.friendly = false; }
+    if (this.kind === "public") { this.opts.arena = arenas[this.arenaTurn++ % arenas.length].id; this.opts.bots = this.people ? 0 : Math.max(0, FULL - this.here.length); this.opts.skill = "normal"; this.opts.minutes = 5; this.opts.rounds = 3; this.opts.friendly = false; }
     const people = this.here.slice(0, MAX_RIDERS), sides = this.rules.sides; if (sides && this.kind === "public") people.forEach((m, i) => (m.team = i % 2));
     let bots = Math.min(this.opts.bots, MAX_RIDERS - people.length); if (people.length + bots < 2) bots = 1; if (sides && (people.length + bots) % 2 && people.length + bots < MAX_RIDERS) bots++;
     const from = Math.floor(Math.random() * botNames.length);
-    for (let i = 0; i < bots; i++) { const id = this.ids++, k = from + i; this.members.push({ id, bot: true, team: this.smallTeam(), ready: true, away: null, joined: this.clock, wins: 0, send: () => {}, profile: { ...fresh(botNames[k % botNames.length]), look: lookFor(k) } }); }
-    this.match++; this.round = 0; this.sideRounds = Array(Math.max(1, sides)).fill(0); this.paid.clear(); this.started = this.clock; this.tally = new Tally(this.rules); this.startRound();
+    for (let i = 0; i < bots; i++) { const id = this.ids++, k = from + i; this.members.push({ id, bot: true, team: this.smallTeam(), ready: true, away: null, joined: this.clock, wins: 0, guest: false, send: () => {}, profile: { ...fresh(botNames[k % botNames.length]), look: lookFor(k) } }); }
+    this.match++; this.round = 0; this.sideRounds = Array(Math.max(1, sides)).fill(0); this.paid.clear(); this.ranked.clear(); if (this.kind === "public") for (const m of people) this.ranked.set(m.id, { rating: m.profile.rating, team: m.team }); this.started = this.clock; this.tally = new Tally(this.rules); this.startRound();
   }
 
   /** Everyone gets a fresh bike and an empty arena. Scores carry over from round to round. */
@@ -209,13 +214,19 @@ export class Room {
   /** Reports one person's match, once. No placings means they left before the end. */
   private pay(m: Member, placings: Placing[] | null) {
     const c = this.tally?.cards.get(m.id); if (!c || this.paid.has(m.id)) return; this.paid.add(m.id); const p = placings?.find((x) => x.id === m.id), others = this.humans.filter((x) => x !== m && this.tally!.cards.has(x.id)).length;
-    this.onResult(m, { mode: this.opts.mode, won: !!p?.won, place: p?.place ?? this.entrants, of: Math.max(2, this.entrants), score: c.score, kills: c.kills, humanKills: c.people, deaths: c.deaths, assists: c.assists, bestStreak: c.bestStreak, time: c.time, people: others + 1, left: !p }, this.match);
+    this.onResult(m, { mode: this.opts.mode, won: !!p?.won, place: p?.place ?? this.entrants, of: Math.max(2, this.entrants), score: c.score, kills: c.kills, humanKills: c.people, deaths: c.deaths, assists: c.assists, bestStreak: c.bestStreak, time: c.time, life: c.life, people: others + 1, left: !p, field: this.field(m, placings) }, this.match);
+  }
+
+  /** How someone did against each real opponent of a ranked match. Those who walked out lose to everyone who stayed. */
+  private field(m: Member, placings: Placing[] | null) {
+    if (!this.ranked.has(m.id)) return undefined; const me = placings?.find((x) => x.id === m.id), sides = this.rules.sides > 0, mine = this.ranked.get(m.id)!;
+    return [...this.ranked].filter(([id, r]) => id !== m.id && !(sides && r.team === mine.team)).map(([id, r]) => { const q = placings?.find((x) => x.id === id); return { rating: r.rating, beat: !me ? 0 : !q || q.left ? 1 : sides ? (me.won ? 1 : q.won ? 0 : 0.5) : me.place < q.place ? 1 : 0 }; });
   }
 
   /** Everyone gets the room as it stands now. */
   tell() {
-    const seats = this.members.map((m) => ({ id: m.id, name: m.profile.name, look: m.profile.look, level: levelOf(m.profile.xp), team: m.team, bot: m.bot, ready: m.ready, away: m.away !== null, host: m === this.host, wins: m.wins, person: !m.bot }));
-    for (const m of this.here) m.send({ t: "room", code: this.code, kind: this.kind, phase: this.phase, you: m.id, seats, opts: { ...this.opts }, startsIn: this.startAt === null ? null : Math.max(0, this.startAt - this.clock) });
+    const seats = this.members.map((m) => ({ id: m.id, name: m.profile.name, look: m.profile.look, level: levelOf(m.profile.xp), team: m.team, bot: m.bot, ready: m.ready, away: m.away !== null, host: m === this.host, wins: m.wins, person: !m.bot, guest: m.guest }));
+    for (const m of this.here) m.send({ t: "room", code: this.code, kind: this.kind, phase: this.phase, you: m.id, seats, opts: { ...this.opts }, startsIn: this.startAt === null ? null : Math.max(0, this.startAt - this.clock), people: this.people });
   }
 }
 export type { Skill };
