@@ -26,7 +26,7 @@ const seats = new Map<string, { room: Room; member: Member }>();
 
 /* ---------- web pages and leaderboards ---------- */
 
-const types: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".png": "image/png", ".webp": "image/webp", ".json": "application/json" };
+const types: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".png": "image/png", ".webp": "image/webp", ".json": "application/json", ".glb": "model/gltf-binary", ".mp3": "audio/mpeg" };
 const boards: Board[] = ["xp", "wins", "bestStreak", "bestTime", "shatters"];
 
 const http = createServer(async (req, res) => {
@@ -43,7 +43,7 @@ const http = createServer(async (req, res) => {
     if (!file.startsWith(dist)) return json(404, { error: "Not found" });
     if (!existsSync(file) || statSync(file).isDirectory()) file = join(dist, "index.html");
     if (!existsSync(file)) return json(404, { error: "Run `npm run build` first." });
-    res.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream", "cache-control": file.includes("/assets/") ? "public, max-age=31536000, immutable" : "no-cache", "x-content-type-options": "nosniff" });
+    res.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream", "cache-control": file.includes("/assets/") ? "public, max-age=31536000, immutable" : /\/(models|tex|sky|audio)\//.test(file) ? "public, max-age=86400" : "no-cache", "x-content-type-options": "nosniff" });
     createReadStream(file).pipe(res);
   } catch (e) { if (e instanceof URIError) return json(400, { error: "Bad request" }); console.error("request failed", url.pathname, e); json(500, { error: "Something went wrong" }); }
 });
