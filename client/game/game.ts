@@ -2,20 +2,23 @@
 import { useSyncExternalStore } from "react";
 import { DT } from "../../shared/config.ts";
 import { Room, type Member } from "../../shared/room.ts";
-import { allowedLook, cleanName, levelOf, record, type Look, type Profile } from "../../shared/progress.ts";
+import { allowedLook, cleanName, levelOf, ordinal, record, type Look, type Profile } from "../../shared/progress.ts";
 import type { Earned, Kind, Mode, Options, Phase, Placing, Seat, ToClient, ToServer } from "../../shared/protocol.ts";
 import { sound } from "../audio/sound.ts";
 import { loadLocal, loadSettings, read, write, type Action, type Settings } from "./settings.ts";
 import { View } from "./view.ts";
 import { World } from "./world.ts";
 import type { Quality } from "./stage.ts";
+import { pad } from "./input.ts";
 import { assets, load, sky } from "./assets.ts";
 import { arenas } from "../../shared/arenas.ts";
 
 export type Screen = "home" | "play" | "garage" | "boards" | "stats" | "settings" | "help" | "room";
 export type RoomState = { code: string; kind: Kind; phase: Phase; you: number; seats: Seat[]; opts: Options; startsAt: number | null };
 export type Feed = { key: number; text: { name: string; hex: string; you: boolean } | null; verb: string; other: { name: string; hex: string; you: boolean } | null };
-type State = { screen: Screen; conn: "none" | "connecting" | "on" | "down"; online: number; profile: Profile; room: RoomState | null; playing: boolean; paused: boolean; results: { winner: number; placings: Placing[]; until: number } | null; earned: Earned | null; notice: string | null; feed: Feed[]; settings: Settings; watching: number | null; ping: number; code: string | null; loading: number | null; broken: boolean };
+/** The one line in the middle of the screen when something happens to you. */
+export type Call = { key: number; big: string; small: string; hex: string };
+type State = { screen: Screen; conn: "none" | "connecting" | "on" | "down"; online: number; profile: Profile; room: RoomState | null; playing: boolean; paused: boolean; results: { winner: number; placings: Placing[]; until: number } | null; earned: Earned | null; notice: string | null; feed: Feed[]; call: Call | null; settings: Settings; watching: number | null; ping: number; code: string | null; loading: number | null; broken: boolean };
 
 /** Empty means: the same address the page came from. "none" builds a practice-only copy. */
 const SERVER = (import.meta as unknown as { env: Record<string, string | undefined> }).env.VITE_SERVER_URL ?? "";
@@ -32,7 +35,7 @@ class Game {
 
   constructor() {
     const profile = loadLocal(), code = new URLSearchParams(location.search).get("room");
-    this.state = { screen: "home", conn: noServer ? "none" : "connecting", online: 0, profile, room: null, playing: false, paused: false, results: null, earned: null, notice: null, feed: [], settings: loadSettings(), watching: null, ping: 0, code: code ? code.toUpperCase().slice(0, 4) : null, loading: 0, broken: false };
+    this.state = { screen: "home", conn: noServer ? "none" : "connecting", online: 0, profile, room: null, playing: false, paused: false, results: null, earned: null, notice: null, feed: [], call: null, settings: loadSettings(), watching: null, ping: 0, code: code ? code.toUpperCase().slice(0, 4) : null, loading: 0, broken: false };
   }
   set(p: Partial<State>) { this.state = { ...this.state, ...p }; this.listeners.forEach((f) => f()); }
   subscribe = (f: () => void) => { this.listeners.add(f); return () => void this.listeners.delete(f); };
@@ -48,21 +51,23 @@ class Game {
     setTimeout(() => this.set({ loading: null }), 60); for (const a of arenas.slice(1)) void sky(a.id, this.small).catch(() => {}); this.view.showOff(this.state.profile.look); this.apply();
     this.view.onOut = (r, by, cause) => {
       const a = this.view!.actors.get(r.id), b = by ? this.view!.actors.get(by.id) : null, me = this.world?.me?.id, side = (id: number, x: typeof a) => (x ? { name: x.name, hex: x.hex, you: id === me } : null);
-      const f: Feed = { key: this.feedKey++, text: b ? side(by!.id, b) : side(r.id, a), verb: b ? "shattered" : cause === "own" ? "hit their own glass" : cause === "edge" ? "rode off the lake" : cause === "pillar" ? "hit the stone" : cause === "left" ? "left" : "crashed", other: b ? side(r.id, a) : null };
+      const f: Feed = { key: this.feedKey++, text: b ? side(by!.id, b) : side(r.id, a), verb: b ? "shattered" : cause === "own" ? "hit their own glass" : cause === "edge" ? "hit the rim" : cause === "pillar" ? "hit the stone" : cause === "left" ? "left" : "crashed", other: b ? side(r.id, a) : null };
       if (!f.other && f.text?.you) f.verb = f.verb.replace("their", "your");
+      const w = this.world, left = w?.living.length ?? 0; if (w && r === w.me) this.shout(`${ordinal(left + 1)} of ${w.racers.length}`, b ? `${b.name} got you` : cause === "own" ? "You met your own glass" : cause === "edge" ? "You ran out of arena" : cause === "pillar" ? "You hit the stone" : "You're out", a?.hex ?? "#fff"); else if (w && by && by === w.me) this.shout(a?.name ?? "", w.me.kills > 1 ? `shattered, your ${ordinal(w.me.kills)}` : "shattered", a?.hex ?? "#fff"); else if (left === 2 && w?.me?.alive && !w.teams) this.shout("Last two", `You and ${this.view!.actors.get(w.living.find((x) => x !== w.me)!.id)?.name}`, "#fff");
       this.set({ feed: [...this.state.feed.slice(-3), f] }); setTimeout(() => this.set({ feed: this.state.feed.filter((x) => x.key !== f.key) }), 5200);
     };
-    this.lastFrame = performance.now(); requestAnimationFrame(this.frame);
+    sound.music((q) => q.menu()); this.lastFrame = performance.now(); requestAnimationFrame(this.frame);
     if (!noServer) this.connect();
   }
-  private apply() { const s = this.state.settings; sound.setVolume({ master: s.master, music: s.music, effects: s.effects }); if (this.view) { this.view.opts.shake = s.shake; this.view.opts.fov = s.fov; } }
+  private apply() { const s = this.state.settings; sound.setVolume({ master: s.master, music: s.music, effects: s.effects, ambience: s.ambience }); if (this.view) { this.view.opts.shake = s.shake; this.view.opts.fov = s.fov; } }
   change(p: Partial<Settings>) {
     const settings = { ...this.state.settings, ...p }; write("settings", settings); this.set({ settings }); this.apply();
     if (p.quality && this.view) { this.level = p.quality === "auto" ? "high" : p.quality; this.slowFrames = 0; this.view.setLevel(this.level); }
   }
+  private shout(big: string, small: string, hex: string) { const call = { key: this.feedKey++, big, small, hex }; this.set({ call }); setTimeout(() => this.state.call === call && this.set({ call: null }), 2300); }
   say(notice: string) { this.set({ notice }); clearTimeout(this.noticeTimer); this.noticeTimer = window.setTimeout(() => this.set({ notice: null }), 5000); }
 
-  go(screen: Screen) { sound.wake(); sound.tap(); this.set({ screen }); if (this.view) { this.view.scene = screen === "garage" ? "garage" : screen === "home" ? "home" : "away"; if (screen !== "garage") { this.view.spin = this.view.spin % (Math.PI * 2); this.view.showOff(this.state.profile.look); } } }
+  go(screen: Screen) { sound.wake(); if (screen === "home") sound.close(); else sound.open(); this.set({ screen }); if (this.view) { this.view.scene = screen === "garage" ? "garage" : screen === "home" ? "home" : "away"; if (screen !== "garage") { this.view.spin = this.view.spin % (Math.PI * 2); this.view.showOff(this.state.profile.look); } } }
 
   /* ---------- connection ---------- */
 
@@ -93,21 +98,21 @@ class Game {
       case "pong": { const r = (performance.now() - m.c) / 1000; this.rtts = [...this.rtts.slice(-7), r]; const best = [...this.rtts].sort((a, b) => a - b)[Math.floor(this.rtts.length / 3)]; if (w && !this.local) w.rtt = best; this.set({ ping: Math.round(best * 1000) }); break; }
       case "room": {
         if (!this.local) clearTimeout(this.guard); const room = { ...m, startsAt: m.startsIn === null ? null : performance.now() + m.startsIn * 1000 };
-        const back = m.phase === "lobby" && s.playing; if (back) this.view?.end(); if (back) this.world = null;
+        const back = m.phase === "lobby" && s.playing; if (back) this.view?.end(); if (back) this.world = null; if (m.phase === "lobby") { sound.still(true); sound.music((q) => q.lobby()); }
         if (this.view) this.view.scene = "away";
         this.set({ room, screen: "room", playing: back ? false : s.playing, results: back || (m.phase === "countdown" && s.results) ? null : s.results }); break;
       }
       case "go": {
-        const me = this.state.room!.you, world = this.world = new World(m, me); world.rtt = this.local ? 0 : (this.rtts.length ? Math.min(...this.rtts) : 0.05);
-        world.sendTurn = (side, at) => this.send({ t: "turn", s: side, at }); world.hold = this.held;
+        const me = this.state.room!.you; Object.assign(this.held, NONE); const world = this.world = new World(m, me); world.rtt = this.local ? 0 : (this.rtts.length ? Math.min(...this.rtts) : 0.05);
+        world.send = (k, c) => this.send({ t: "in", k, s: c.steer, b: c.boost, d: c.slow });
         const seats = this.state.room!.seats; this.view?.begin(world, seats);
-        if (!assets.sky.has(m.arena)) void sky(m.arena, this.small).then(() => { if (this.world === world) this.view?.stage.setLevel(this.view.stage.level); }); sound.setMood("ride"); this.set({ playing: true, results: null, earned: null, feed: [], watching: null, paused: false }); break;
+        if (!assets.sky.has(m.arena)) void sky(m.arena, this.small).then(() => { if (this.world === world) this.view?.stage.setLevel(this.view.stage.level); }); sound.still(false); { const until = performance.now() + m.count * 1000; sound.music((q) => q.race(Math.max(0, (until - performance.now()) / 1000))); } this.set({ playing: true, results: null, earned: null, feed: [], call: null, watching: null, paused: false }); break;
       }
       case "s": w?.snapshot(m); break;
       case "end": {
         this.set({ results: { winner: m.winner, placings: m.placings, until: performance.now() + m.next * 1000 } }); if (!w) break;
         const me = m.placings.find((p) => p.id === s.room?.you); if (this.view) { this.view.ended = true; this.view.winner = m.placings.find((p) => p.won && w.get(p.id)?.alive)?.id ?? -1; }
-        sound.ride(false); sound.setMood("menu"); if (me?.won) sound.win(); else sound.lose(); break;
+        sound.ride(false); { const won = me ? me.won : true; sound.music((q) => q.finish(won)); } break;
       }
       case "earned": if (m.earned) { this.set({ earned: m.earned, profile: m.profile }); if (m.earned.after > m.earned.before) setTimeout(() => sound.level(), 900); } else this.set({ profile: m.profile }); break;
       case "left": break;
@@ -136,10 +141,10 @@ class Game {
   rematch(v = true) { sound.pick(); if (this.local) this.local.room.begin(); else this.send({ t: "ready", v }); }
   quit(tell = true) {
     if (this.local) this.local = null; else if (tell) this.send({ t: "leave" });
-    this.world = null; this.view?.end(); sound.setMood("menu"); this.held.boost = this.held.slow = false; if (this.view) this.view.lookBack = false;
+    this.world = null; this.view?.end(); sound.still(true); sound.music((q) => q.menu()); Object.assign(this.held, NONE); if (this.view) this.view.lookBack = false;
     this.set({ room: null, playing: false, paused: false, results: null, earned: null, feed: [], watching: null, screen: "home" }); if (this.view) this.view.scene = "home";
   }
-  pause(v: boolean) { if (!this.state.playing || this.state.results) return; sound.tap(); this.set({ paused: v }); if (v) { this.held.boost = this.held.slow = false; this.tellHold(); } }
+  pause(v: boolean) { if (!this.state.playing || this.state.results) return; if (v) sound.open(); else sound.close(); this.set({ paused: v }); if (v) Object.assign(this.held, NONE); }
 
   dress(name: string, look: Look) {
     const p = { ...this.state.profile }; p.name = cleanName(name) || p.name; p.look = allowedLook(look, levelOf(p.xp)); this.set({ profile: p }); this.view?.showOff(p.look);
@@ -148,15 +153,16 @@ class Game {
 
   /* ---------- controls ---------- */
 
-  held = { boost: false, slow: false };
-  private tellHold() { this.send({ t: "hold", b: this.held.boost, s: this.held.slow }); }
+  /** What the player is holding down. dir is the latest of left and right; stick is an analog steering position. */
+  held = { left: false, right: false, dir: 0, boost: false, slow: false, stick: 0 };
+  private steering() { const h = this.held; return h.left || h.right ? (h.left && h.right ? h.dir : h.left ? -1 : 1) : h.stick; }
   act(a: Action, down: boolean) {
-    const w = this.world; if (!w || this.state.paused || this.state.results) return;
+    const w = this.world; if (!w || this.state.results) return; if (this.state.paused && down) return;
     if (a === "back") { if (this.view) this.view.lookBack = down && !!w.me?.alive; return; }
     if (!w.me?.alive) { if (down && (a === "left" || a === "right")) this.view?.next(a === "left" ? -1 : 1); return; }
-    if (a === "left" || a === "right") { if (down) w.turn(a === "left" ? -1 : 1); }
+    if (a === "left" || a === "right") { this.held[a] = down; if (down) this.held.dir = a === "left" ? -1 : 1; }
     else if (a === "break") { if (down) { if (w.me.heat >= 55) this.send({ t: "break" }); else sound.empty(); } }
-    else { this.held[a] = down; this.tellHold(); }
+    else this.held[a] = down;
   }
 
   /* ---------- every frame ---------- */
@@ -166,10 +172,13 @@ class Game {
     const dt = Math.min(0.1, raw), l = this.local, view = this.view!; this.times.push(raw); if (this.times.length > 40) this.times.shift(); this.fps = this.times.length / this.times.reduce((a, b) => a + b, 0);
     const stop = this.state.paused && !!l;
     if (l && !stop) { l.owed += dt; while (l.owed >= DT && this.local === l) { l.owed -= DT; l.room.step(); } }
-    if (this.world && !stop) this.world.update(dt);
+    if (this.world && !stop) { pad(); this.world.control({ steer: this.steering(), boost: this.held.boost, slow: this.held.slow }); this.world.update(dt); }
     view.frame(dt, stop); this.hud?.(dt);
     const watch = view.watching ? view.followId : null; if (watch !== this.state.watching) this.set({ watching: watch });
-    if (this.world && this.world.started && !this.state.results) sound.setMood(this.world.living.length <= 2 || this.world.half < this.world.arena.half - 12 ? "tense" : "ride");
+    if (this.world?.started && !this.state.results) { // the score follows the match: fewer riders, closer walls and more speed all raise it
+      const w = this.world, f = view.focus, n = w.racers.length, gone = n > 2 ? 1 - (w.living.length - 2) / (n - 2) : 1, last = w.living.length <= 2 && n > 2 || w.living.length <= 2 && w.time > 20 || w.half < w.arena.half * 0.62;
+      sound.score?.feel(Math.min(1, 0.12 + Math.min(1, w.time / 40) * 0.18 + gone * 0.45 + (f?.alive ? (f.boost ? 0.3 : 0) + f.drafting * 0.3 : 0)), last, dt);
+    }
     if (this.state.settings.quality === "auto" && raw < 0.25 && !document.hidden) { // step the graphics down if this computer struggles
       this.slowFrames = this.fps < 42 ? this.slowFrames + raw : Math.max(0, this.slowFrames - raw);
       if (this.slowFrames > 3 && this.level !== "low") { this.level = this.level === "high" ? "medium" : "low"; this.slowFrames = 0; view.setLevel(this.level); }
@@ -177,5 +186,6 @@ class Game {
   };
   get graphics() { return this.level; }
 }
+const NONE = { left: false, right: false, dir: 0, boost: false, slow: false, stick: 0 };
 export const game = new Game();
 export const useGame = () => useSyncExternalStore(game.subscribe, () => game.state);

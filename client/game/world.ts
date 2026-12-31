@@ -1,201 +1,132 @@
 /**
  * What this player believes the match looks like right now.
  *
- * The server owns the truth and sends it 20 times a second. By the time it arrives it is old, so
- * every rider is moved forward along their line by the delay. Your own turns happen at once here,
- * and the server is told where you made them. If it disagrees, you are eased back into place.
+ * The server owns the truth and sends it 20 times a second. By the time it arrives it is old, so this side
+ * keeps its own clock that runs slightly ahead: far enough that your controls reach the server before the tick
+ * they were made for. Every snapshot is taken as fact and then ridden forward to that clock with the same
+ * drive() the server uses. For you that replays the controls you gave; for everyone else it assumes they keep
+ * doing what they were doing. If the result differs from what was on screen, the difference melts away.
  */
-import { ACCEL, BREAK_TIME, DECEL, DIRS, DRAFT_RANGE, DT, HEAT, SPEED, TURN_GAP, turned, type Dir } from "../../shared/config.ts";
+import { BREAK_TIME, DRAFT_RANGE, DT, HEAT, SPEED, TICK } from "../../shared/config.ts";
 import { arenaById, type Arena } from "../../shared/arenas.ts";
-import { Sim, clamp, type Cause, type Ev, type Rider, type Seg } from "../../shared/sim.ts";
+import { drive, due, type Body, type Cause, type Ctl, type Ev } from "../../shared/sim.ts";
+import { Field, between, wrap, type Pt, type Trail } from "../../shared/trail.ts";
 import type { ToClient } from "../../shared/protocol.ts";
 
 type Go = Extract<ToClient, { t: "go" }>; type Snap = Extract<ToClient, { t: "s" }>;
-export type Piece = Seg & { along: number };
 export type Racer = {
-  id: number; team: number; slot: number; x: number; z: number; dir: Dir; speed: number; heat: number; boost: boolean; breaking: number; stuck: boolean; turns: number; alive: boolean; outAt: number; drafting: number; kills: number;
-  /** drawn position minus believed position; fades to nothing */ ox: number; oz: number;
-  corners: [number, number][]; starts: number[]; cuts: Map<number, [number, number][]>; done: Piece[][]; live: Piece[];
-  /** stand-in for the shared rules code */ ghost: Rider;
+  id: number; team: number; slot: number; alive: boolean; outAt: number; kills: number;
+  /** what to draw */ x: number; z: number; yaw: number; w: number; bar: number; speed: number; accel: number; heat: number; along: number; boost: boolean; slow: boolean; steer: number; drafting: number; side: number; breaking: number; stuck: boolean;
+  /** the trail as laid by the server, and the curve from its end to the bike */ trail: Trail; tail: Pt[]; version: number;
+  /** believed state at the last whole tick and the one before */ now: Body; was: Body; ctl: Ctl; /** difference from what was on screen */ ox: number; oz: number; oy: number;
 };
 export type Happening =
-  | { t: "out"; r: Racer; by: Racer | null; cause: Cause; pieces: Piece[]; quiet: boolean }
-  | { t: "turn"; r: Racer } | { t: "break"; r: Racer } | { t: "cut"; r: Racer; owner: Racer; x: number; z: number };
+  | { t: "out"; r: Racer; by: Racer | null; cause: Cause; path: Pt[]; cuts: [number, number][]; quiet: boolean }
+  | { t: "break"; r: Racer } | { t: "cut"; r: Racer; owner: Racer; x: number; z: number };
+
+const AHEAD = 2, REACH = 40; // spare ticks for a late packet; the furthest anyone is ridden forward
+const copy = (b: Body): Body => ({ x: b.x, z: b.z, yaw: b.yaw, w: b.w, bar: b.bar, speed: b.speed, heat: b.heat, along: b.along });
 
 export class World {
-  arena: Arena; half: number; racers: Racer[] = []; me: Racer | null = null; count: number; teams: boolean;
-  now = 0; tick = 0; started = false;
+  arena: Arena; field: Field; racers: Racer[] = []; me: Racer | null = null; teams: boolean; now = 0;
+  /** last tick heard from the server */ heard: number; /** last whole tick worked out here */ n: number; /** this side's clock, in ticks */ clock: number;
   /** round trip, in seconds; 0 when the match runs in this browser */ rtt = 0;
-  onEvent: (e: Happening) => void = () => {};
-  sendTurn: (side: -1 | 1, at: number) => void = () => {};
-  private rules: Sim; private offset: number | null = null; private wanted: (-1 | 1)[] = []; private lastTurn = -9; private unsure = 0; private answered = 0;
-  hold = { boost: false, slow: false };
+  onEvent: (e: Happening) => void = () => {}; send: (k: number, c: Ctl) => void = () => {};
+  private offset: number; private inputs: ({ k: number } & Ctl)[] = []; private slack = 0;
 
   constructor(go: Go, you: number) {
-    this.arena = arenaById(go.arena); this.half = go.half; this.count = go.count; this.teams = go.mode === "teams"; this.tick = go.tick;
-    this.rules = new Sim(this.arena, []);
+    this.arena = arenaById(go.arena); this.field = new Field(this.arena); this.field.half = go.half; this.teams = go.mode === "teams"; this.heard = this.n = go.tick; this.offset = go.tick - go.count * TICK; this.clock = this.offset;
     go.riders.forEach((r, i) => {
-      const old = go.corners?.find((c) => c[0] === r.id)?.[1];
-      const q: Racer = { ...r, slot: i, speed: SPEED.cruise, heat: HEAT.start, boost: false, breaking: -9, stuck: false, turns: 0, alive: true, outAt: 0, drafting: 0, kills: 0, ox: 0, oz: 0, corners: [[r.x, r.z]], starts: [0], cuts: new Map(), done: [], live: [], ghost: { id: r.id } as Rider };
-      if (old?.length) { q.corners = old.map((c) => [...c]); q.turns = old.length - 1; q.starts = [0]; for (let k = 1; k < old.length; k++) { q.starts.push(q.starts[k - 1] + dist(old[k - 1], old[k])); this.close(q, k - 1, go.walls); } }
+      const old = go.trails?.find((t) => t[0] === r.id), start: Pt = old?.[1][0] ?? [r.x, r.z, r.yaw, 0], trail = this.field.start(r.id, start); if (old) { for (const p of old[1].slice(1)) this.field.lay(trail, p); trail.cuts = old[2]; }
+      const b: Body = { x: r.x, z: r.z, yaw: r.yaw, w: 0, bar: 0, speed: SPEED.cruise, heat: HEAT.start, along: trail.pts.at(-1)![3] };
+      const q: Racer = { ...b, id: r.id, team: r.team, slot: i, alive: true, outAt: 0, kills: 0, accel: 0, boost: false, slow: false, steer: 0, drafting: 0, side: 1, breaking: -9, stuck: false, trail, tail: [start], version: 0, now: b, was: copy(b), ctl: { steer: 0, boost: false, slow: false }, ox: 0, oz: 0, oy: 0 };
       this.racers.push(q); if (r.id === you) this.me = q;
     });
-    this.gather();
   }
   get(id: number) { return this.racers.find((r) => r.id === id) ?? null; }
-  get time() { return this.tick * DT; }
+  get half() { return this.field.half; }
+  get started() { return this.clock >= 0; }
+  get count() { return Math.max(0, -this.clock * DT); }
+  get time() { return Math.max(0, this.clock * DT); }
   get living() { return this.racers.filter((r) => r.alive); }
   /** How long someone's trail is up to their nose. */
-  length(r: Racer) { return r.starts[r.turns] + dist(r.corners[r.turns], [r.x, r.z]); }
-
-  /* ---------- walls ---------- */
-
-  private cutUp(r: Racer, part: number, a: [number, number], b: [number, number]): Piece[] {
-    const v = Math.abs(b[1] - a[1]) >= Math.abs(b[0] - a[0]), k = v ? 1 : 0, sg = Math.sign(b[k] - a[k]) || 1;
-    let spans: [number, number][] = [[a[k] * sg, b[k] * sg]];
-    for (const [lo, hi] of r.cuts.get(part) ?? []) { const p = Math.min(lo * sg, hi * sg), q = Math.max(lo * sg, hi * sg); spans = spans.flatMap(([s, e]): [number, number][] => (q <= s || p >= e ? [[s, e]] : [...(p > s ? [[s, p] as [number, number]] : []), ...(q < e ? [[q, e] as [number, number]] : [])])); }
-    return spans.map(([s, e]) => ({ id: 0, owner: r.id, part, along: r.starts[part] + (s - a[k] * sg), x1: v ? a[0] : s * sg, z1: v ? s * sg : a[1], x2: v ? a[0] : e * sg, z2: v ? e * sg : a[1] }));
-  }
-  private close(r: Racer, part: number, walls?: Go["walls"]) {
-    if (walls) { const c = r.corners[part]; r.done[part] = walls.filter((w) => w[0] === r.id && w[1] === part).map((w) => ({ id: 0, owner: r.id, part, x1: w[2], z1: w[3], x2: w[4], z2: w[5], along: r.starts[part] + dist(c, [w[2], w[3]]) })); }
-    else r.done[part] = this.cutUp(r, part, r.corners[part], r.corners[part + 1]);
-  }
-  private gather() {
-    const all: Piece[] = [];
-    for (const r of this.racers) {
-      if (!r.alive) continue;
-      r.live = this.cutUp(r, r.turns, r.corners[r.turns], [r.x, r.z]);
-      for (const d of r.done) if (d) all.push(...d);
-      all.push(...r.live);
-      r.ghost.live = r.live.at(-1) ?? NOTHING; r.ghost.prev = r.done[r.turns - 1]?.at(-1) ?? null;
-    }
-    this.rules.segs = all; this.rules.half = this.half;
-  }
-  get walls() { return this.rules.segs as Piece[]; }
-
-  /** How far a rider can go before something is in the way. */
-  clear(r: Racer, dir: Dir, far: number) { return this.rules.look(r.ghost, r.x, r.z, dir, far); }
+  length(r: Racer) { return r.along; }
+  /** How far a rider could go in a direction before something is in the way. */
+  clear(r: Racer, yaw: number, far = 160) { return this.field.look(r.id, r.now.along, r.now.x, r.now.z, yaw, far); }
 
   /* ---------- your controls ---------- */
 
-  turn(side: -1 | 1) { if (this.me?.alive && this.started && this.wanted.length < 2) { this.wanted.push(side); this.tryTurn(); } }
-  private tryTurn() {
-    const r = this.me; if (!r?.alive || !this.wanted.length || this.now - this.lastTurn < TURN_GAP) return;
-    if (dist(r.corners[r.turns], [r.x, r.z]) < 0.7 && r.turns > 0) return;
-    const side = this.wanted.shift()!, dx = DIRS[r.dir][0];
-    this.sendTurn(side, dx ? r.x : r.z);
-    this.bend(r, r.x, r.z, turned(r.dir, side)); this.lastTurn = this.now; r.stuck = false;
-    this.onEvent({ t: "turn", r });
+  control(c: Ctl) {
+    const me = this.me, last = this.inputs.at(-1); if (!me?.alive || (last && last.steer === c.steer && last.boost === c.boost && last.slow === c.slow)) return;
+    const k = this.n + 1; if (last?.k === k) Object.assign(last, c); else this.inputs.push({ k, ...c }); this.send(k, c);
   }
-  private bend(r: Racer, x: number, z: number, dir: Dir) {
-    r.starts.push(r.starts[r.turns] + dist(r.corners[r.turns], [x, z])); r.corners.push([x, z]); this.close(r, r.turns); r.turns++; r.dir = dir; r.x = x; r.z = z;
+  /** What your hands were doing at a tick. */
+  private held(k: number): Ctl { for (let i = this.inputs.length - 1; i >= 0; i--) if (this.inputs[i].k <= k) return this.inputs[i]; return { steer: 0, boost: false, slow: false }; }
+
+  /* ---------- riding ---------- */
+
+  private advance(r: Racer, k: number) {
+    r.was = copy(r.now); if (!r.alive || r.stuck || k - this.heard > REACH) return;
+    const c = r === this.me ? this.held(k) : r.ctl, b = r.now, near = this.field.nearest(r.id, b.along, b.x, b.z, b.yaw, DRAFT_RANGE), x = b.x, z = b.z;
+    r.steer = c.steer; r.boost = c.boost && b.heat > 0; r.slow = c.slow; r.drafting = drive(b, c, near); if (near) r.side = near.side;
+    const hit = this.field.sweep(r.id, b.along, x, z, b.x, b.z);
+    if (hit && !(hit.by >= 0 && this.now - r.breaking < BREAK_TIME)) { b.along -= Math.hypot(b.x - hit.x, b.z - hit.z); b.x = hit.x; b.z = hit.z; r.stuck = true; } // held at the wall until the server has decided
+    const last = r.trail.tail.at(-1) ?? r.trail.pts.at(-1)!, head: Pt = [b.x, b.z, b.yaw, b.along]; if (r.trail.tail.length > 1 && !due(b, r.trail.tail.at(-2)!)) r.trail.tail[r.trail.tail.length - 1] = head; else if (b.along > last[3]) r.trail.tail.push(head);
   }
 
-  /* ---------- news from the server ---------- */
-
-  private lead(k: number) {
-    const t = k * DT - this.now;
-    this.offset = this.offset === null ? t : Math.max(t, this.offset - 0.0005);
-    return clamp(this.now + this.offset - k * DT, 0, 0.25) + Math.min(0.2, this.rtt);
-  }
   snapshot(s: Snap) {
-    this.started = true; this.count = 0;
-    const lead = this.lead(s.k); this.tick = s.k; this.half = s.h;
-    const quiet = this.now < 0.4 && s.k > 60; // catching up with a match already running
-    for (const e of s.e ?? []) this.happen(e, lead, quiet);
-    for (const [id, x, z, dir, speed, heat, flags, turns] of s.r) {
-      const r = this.get(id); if (!r?.alive) continue;
-      const mine = r === this.me;
-      r.heat = mine ? r.heat + (heat - r.heat) * 0.25 : heat; r.boost = !!(flags & 1);
-      if (flags & 2 && this.now - r.breaking > BREAK_TIME) r.breaking = this.now;
-      if (mine && turns < r.turns) { // our turn hasn't been answered yet
-        this.unsure = turns > this.answered ? 0 : this.unsure + DT * 3; this.answered = turns;
-        if (this.unsure > 0.7 + this.rtt) { this.unsure = 0; r.corners.length = r.starts.length = turns + 1; r.done.length = turns; r.turns = turns; this.place(r, x, z, dir); }
-        continue;
-      }
-      if (mine) { this.unsure = 0; this.answered = turns; }
-      if (turns !== r.turns) { r.turns = Math.min(turns, r.corners.length - 1); }
-      if (!mine) r.speed = speed;
-      r.stuck = !!(flags & 4);
-      const [dx, dz] = DIRS[dir], go = r.stuck ? 0 : speed * lead;
-      const nx = x + dx * go, nz = z + dz * go, err = Math.hypot(nx - r.x, nz - r.z);
-      if (dir !== r.dir || err > 7) { this.place(r, nx, nz, dir); continue; }
-      if (mine) { const k = err > 1.5 ? 0.35 : 0.1; r.x += (nx - r.x) * k; r.z += (nz - r.z) * k; }
-      else { r.ox += r.x - nx; r.oz += r.z - nz; r.x = nx; r.z = nz; }
+    const est = s.k - this.now * TICK; if (est > this.offset || this.heard === 0) this.offset = Math.max(this.offset, est);
+    const first = this.heard === 0 || this.clock < s.k - 30, quiet = first && s.k > 60; this.heard = Math.max(this.heard, s.k); this.field.half = s.h; if (first && quiet) { this.offset = est; this.clock = est + this.lead; this.n = Math.floor(this.clock); }
+    for (const e of s.e ?? []) this.happen(e, quiet);
+    for (const [id, x, z, yaw, w, bar, speed, heat, along, steer, flags] of s.r) {
+      const r = this.get(id); if (!r?.alive) continue; const v = this.view(r);
+      r.now = { x, z, yaw, w, bar, speed, heat, along }; r.was = copy(r.now); r.ctl = { steer, boost: !!(flags & 1), slow: !!(flags & 4) }; if (flags & 2 && this.now - r.breaking > BREAK_TIME) r.breaking = this.now; r.stuck = false; r.trail.tail = [[x, z, yaw, along]];
+      r.ox = v.x; r.oz = v.z; r.oy = v.yaw; // for a moment these hold the old picture; settle() turns them into a difference
     }
+    // ride everyone forward together, so they can meet each other's glass on the way
+    for (let k = s.k + 1; k <= this.n; k++) for (const r of this.racers) if (r.alive) this.advance(r, k);
+    for (const row of s.r) { const r = this.get(row[0]); if (r?.alive) this.settle(r, quiet); }
+    while (this.inputs.length > 1 && this.inputs[1].k <= s.k) this.inputs.shift();
   }
-  private place(r: Racer, x: number, z: number, dir: Dir) {
-    const ox = r.x + r.ox - x, oz = r.z + r.oz - z, far = Math.hypot(ox, oz) > 14;
-    r.x = x; r.z = z; r.dir = dir; r.ox = far ? 0 : ox; r.oz = far ? 0 : oz;
-  }
-  private happen(e: Ev, lead: number, quiet: boolean) {
-    if (e[0] === "t") {
-      const [, id, x, z, dir, turns] = e, r = this.get(id); if (!r?.alive) return;
-      if (turns <= r.turns) { // the answer to a turn we already drew: use the server's exact corner
-        const c = r.corners[turns]; if (!c) return;
-        const mx = x - c[0], mz = z - c[1]; if (Math.abs(mx) + Math.abs(mz) < 0.002) return;
-        const sideways = DIRS[dir][0] ? 1 : 0; // the part of the correction that moves the line we're on
-        r.corners[turns] = [x, z];
-        const next = r.corners[turns + 1]; if (next) next[sideways] = [x, z][sideways];
-        else { if (sideways) { r.z += mz; r.oz -= mz; } else { r.x += mx; r.ox -= mx; } }
-        for (let k = turns; k <= r.turns; k++) { r.starts[k] = r.starts[k - 1] + dist(r.corners[k - 1], r.corners[k]); this.close(r, k - 1); }
-        return;
-      }
-      const vx = r.x + r.ox, vz = r.z + r.oz;
-      this.bend(r, x, z, dir);
-      const [dx, dz] = DIRS[dir], go = Math.min(r.speed * lead, this.rules.look(r.ghost, x, z, dir, 40));
-      r.x = x + dx * go; r.z = z + dz * go; r.ox = vx - r.x; r.oz = vz - r.z;
-      this.onEvent({ t: "turn", r });
-    } else if (e[0] === "c") {
-      const [, owner, part, lo, hi, by] = e, o = this.get(owner), r = this.get(by); if (!o || !r) return;
-      o.cuts.set(part, [...(o.cuts.get(part) ?? []), [lo, hi]]);
-      if (part < o.turns) this.close(o, part);
-      r.breaking = -9; if (r === this.me) r.speed *= 0.82;
-      this.onEvent({ t: "cut", r, owner: o, x: r.x, z: r.z });
-    } else if (e[0] === "o") {
-      const [, id, by, cause, x, z] = e, r = this.get(id); if (!r?.alive) return;
-      r.x = x; r.z = z; this.gather();
-      const pieces = [...r.done.flat(), ...r.live], k = by === id ? null : this.get(by);
-      r.alive = false; r.outAt = this.now; r.ox = r.oz = 0;
-      if (k && !(this.teams && k.team === r.team)) k.kills++;
-      this.onEvent({ t: "out", r, by: k, cause, pieces, quiet });
+  private get lead() { return this.rtt * TICK + AHEAD; }
+  /** Believed position between two ticks. */
+  private raw(r: Racer) { const f = Math.max(0, Math.min(1, this.clock - this.n)), a = r.was, b = r.now; return { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f, yaw: a.yaw + (b.yaw - a.yaw) * f, along: a.along + (b.along - a.along) * f }; }
+  private view(r: Racer) { const p = this.raw(r); return { x: p.x + r.ox, z: p.z + r.oz, yaw: p.yaw + r.oy }; }
+  private settle(r: Racer, snap: boolean) { const p = this.raw(r), dx = r.ox - p.x, dz = r.oz - p.z, dy = wrap(r.oy - p.yaw), far = snap || Math.hypot(dx, dz) > 14; r.ox = far ? 0 : dx; r.oz = far ? 0 : dz; r.oy = far ? 0 : dy; }
+
+  private happen(e: Ev, quiet: boolean) {
+    if (e[0] === "p") { const r = this.get(e[1]); if (r?.alive && e[5] > r.trail.pts.at(-1)![3]) this.field.lay(r.trail, [e[2], e[3], e[4], e[5]]); }
+    else if (e[0] === "c") { const [, owner, lo, hi, by, x, z] = e, o = this.get(owner), r = this.get(by); if (!o || !r) return; o.trail.cuts.push([lo, hi]); o.version++; r.breaking = -9; this.onEvent({ t: "cut", r, owner: o, x, z }); }
+    else if (e[0] === "o") {
+      const [, id, by, cause, x, z] = e, r = this.get(id); if (!r?.alive) return; this.shape(r); const k = by === id ? null : this.get(by);
+      r.alive = false; r.outAt = this.now; r.x = x; r.z = z; r.ox = r.oz = r.oy = 0; this.field.drop(id); if (k && !(this.teams && k.team === r.team)) k.kills++;
+      this.onEvent({ t: "out", r, by: k, cause, path: [...r.trail.pts, ...r.tail], cuts: r.trail.cuts, quiet });
     } else { const r = this.get(e[1]); if (r) { r.breaking = this.now; this.onEvent({ t: "break", r }); } }
   }
 
   /* ---------- every frame ---------- */
 
   update(dt: number) {
-    this.now += dt;
-    if (!this.started) { this.count = Math.max(0, this.count - dt); return; }
-    this.gather();
+    this.now += dt; this.offset -= dt * 0.03; // forget an unusually quick packet over time
+    const err = this.now * TICK + this.offset + this.lead - this.clock; this.clock += Math.max(0, dt * TICK + (Math.abs(err) > 25 && this.clock < 0 ? err : Math.max(-0.12 * dt * TICK, Math.min(0.12 * dt * TICK, err * Math.min(1, dt * 2)))));
+    if (err > 60) this.clock += err; // the tab was asleep
+    if (!this.started) return;
+    if (this.clock - this.n > 90) { this.n = Math.floor(this.clock); for (const r of this.racers) r.was = copy(r.now); }
+    while (this.n + 1 <= this.clock) { this.n++; for (const r of this.racers) if (r.alive) this.advance(r, this.n); }
     for (const r of this.racers) {
-      const fade = Math.exp(-dt * (r === this.me ? 12 : 9)); r.ox *= fade; r.oz *= fade;
-      if (!r.alive) continue;
-      r.drafting += ((1 - Math.min(1, this.beside(r) / DRAFT_RANGE)) - r.drafting) * Math.min(1, dt * 14);
-      if (r === this.me) { // guess our own speed and heat, so boosting answers at once
-        const boost = this.hold.boost && r.heat > 0.5, near = 1 - Math.min(1, this.beside(r) / DRAFT_RANGE);
-        const want = (boost ? SPEED.boost : this.hold.slow ? SPEED.slow : SPEED.cruise) + SPEED.draft * near;
-        r.speed += clamp(want - r.speed, -DECEL * dt, ACCEL * dt); r.boost = boost;
-        r.heat = clamp(r.heat + (HEAT.idle + HEAT.draft * near - (boost ? HEAT.boost : 0)) * dt, 0, HEAT.max);
-      }
-      if (r.stuck) continue;
-      const [dx, dz] = DIRS[r.dir], hot = this.now - r.breaking < BREAK_TIME, go = r.speed * dt;
-      const free = hot ? this.rules.toEdge(r.x, r.z, dx, dz) : this.rules.look(r.ghost, r.x, r.z, r.dir, go + 0.1);
-      const step = Math.min(go, Math.max(0, free));
-      r.x += dx * step; r.z += dz * step;
+      const fade = Math.exp(-dt * (r === this.me ? 9 : 7)); r.ox *= fade; r.oz *= fade; r.oy *= fade; if (!r.alive) continue; const p = this.raw(r), v = r.speed;
+      r.x = p.x + r.ox; r.z = p.z + r.oz; r.yaw = p.yaw + r.oy; r.along = p.along; r.w = r.now.w; r.bar = r.now.bar; r.speed = r.stuck ? 0 : r.now.speed; r.heat = r.now.heat; if (dt > 0) r.accel += (Math.max(-60, Math.min(60, (r.now.speed - v) / dt)) - r.accel) * Math.min(1, dt * 12); if (r.stuck) r.speed = v; this.shape(r);
     }
-    this.tryTurn(); this.gather();
   }
-  private beside(r: Racer) {
-    const v = r.dir % 2 === 0, across = v ? r.x : r.z, along = v ? r.z : r.x; let best = 99;
-    for (const s of this.rules.segs) {
-      if (s === r.ghost.live || s === r.ghost.prev || (s.owner === r.id && s.part >= r.turns - 1)) continue;
-      const sv = s.x1 === s.x2 && s.z1 !== s.z2; if (sv !== v) continue;
-      const a = v ? s.z1 : s.x1, b = v ? s.z2 : s.x2; if (along < Math.min(a, b) || along > Math.max(a, b)) continue;
-      const d = Math.abs((v ? s.x1 : s.z1) - across); if (d < best) best = d;
-    }
-    return best;
+  /** The curve from the last laid point to the bike as drawn. */
+  private shape(r: Racer) {
+    const a = r.trail.pts.at(-1)!, len = Math.max(0.01, r.along - a[3]), out: Pt[] = [];
+    for (const p of r.trail.tail) { if (p[3] <= a[3] + 0.05 || p[3] >= r.along - 0.05) continue; const u = (p[3] - a[3]) / len, k = u * u * (3 - 2 * u); out.push([p[0] + r.ox * k, p[1] + r.oz * k, p[2] + r.oy * k, p[3]]); }
+    if (r.along > a[3] + 0.02) out.push([r.x, r.z, r.yaw, r.along]); r.tail = out;
+  }
+  /** A point on a rider's path, some way behind the nose. */
+  behind(r: Racer, d: number): Pt {
+    const want = r.along - d, pts = r.trail.pts; let q: Pt = r.tail.at(-1) ?? [r.x, r.z, r.yaw, r.along]; for (let i = r.tail.length - 2 + pts.length; i >= 0; i--) { const p = i >= pts.length ? r.tail[i - pts.length] : pts[i]; if (p[3] <= want) return between(p, q, (want - p[3]) / Math.max(1e-4, q[3] - p[3])); q = p; }
+    const p = pts[0], k = p[3] - want; return [p[0] - Math.sin(p[2]) * k, p[1] - Math.cos(p[2]) * k, p[2], want];
   }
 }
-const NOTHING: Seg = { id: -1, owner: -1, part: -1, x1: 1e6, z1: 1e6, x2: 1e6, z2: 1e6 };
-const dist = (a: readonly number[], b: readonly number[]) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]);

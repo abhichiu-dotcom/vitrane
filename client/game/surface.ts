@@ -22,28 +22,28 @@ const bikeKit: Sub[] = [["tint", 0.55, 0.30, 1, 1, 1.6], ["#0c0d10", 0.1, 0.42, 
 const arenaKit: Sub[] = bikeKit.map((s, i) => (i === 2 ? ["#2a2c31", 0.9, 0.46, 0, 1, 0.9] : i === 3 ? ["#77736c", 1, 0.34, 0, 1, 1] : i === 7 ? ["#07090c", 0.2, 0.07, 0, 0, 1] : i === 9 ? ["#3a3c43", 0.7, 0.42, 0, 1, 0.8] : i === 11 ? ["#4b4845", 0, 0.62, 0, 4, 0.55] : s) as Sub);
 
 export type SurfaceUniforms = { tint: { value: THREE.Color }; heat: { value: number }; boost: { value: number }; glowMode: { value: number }; hot: { value: number } };
-export function surface(kind: "bike" | "arena", opts: { tint?: THREE.Color; glow?: number; fracture?: boolean; instanced?: boolean } = {}) {
+export function surface(kind: "bike" | "arena", opts: { tint?: THREE.Color; glow?: number; instanced?: boolean } = {}) {
   const kit = kind === "bike" ? bikeKit : arenaKit, own: SurfaceUniforms = { tint: { value: opts.tint ?? new THREE.Color("#ffffff") }, heat: { value: 0.6 }, boost: { value: 0 }, glowMode: { value: opts.glow ?? 0 }, hot: { value: 0 } };
   const m = new THREE.MeshPhysicalMaterial({ color: "#ffffff", metalness: 1, roughness: 1, clearcoat: kind === "bike" ? 1 : 0, clearcoatRoughness: 0.07, envMapIntensity: kind === "bike" ? 1.6 : 1.15 });
   const lin = (h: string) => new THREE.Color(h === "tint" || h === "glow" || h === "core" || h === "lamp" ? "#ffffff" : h);
-  const uniforms: Record<string, { value: unknown }> = { ...own, ...world, base: { value: kit.map((s) => lin(s[0])) }, prop: { value: kit.map((s) => new THREE.Vector4(s[1], s[2], s[3], s[5])) }, det: { value: kit.map((s) => s[4]) }, tMetal: { value: assets.tex.metal }, tCarbon: { value: assets.tex.carbon }, tSuit: { value: assets.tex.suit }, tStone: { value: assets.tex.stone }, shat: { value: new THREE.Vector4(0, 0, 0, 0) }, kick: { value: new THREE.Vector3() } };
+  const uniforms: Record<string, { value: unknown }> = { ...own, ...world, base: { value: kit.map((s) => lin(s[0])) }, prop: { value: kit.map((s) => new THREE.Vector4(s[1], s[2], s[3], s[5])) }, det: { value: kit.map((s) => s[4]) }, tMetal: { value: assets.tex.metal }, tCarbon: { value: assets.tex.carbon }, tSuit: { value: assets.tex.suit }, tStone: { value: assets.tex.stone }, };
   m.userData = { own, uniforms };
-  m.customProgramCacheKey = () => kind + (opts.fracture ? "f" : "");
+  m.customProgramCacheKey = () => kind;
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uniforms);
     s.vertexShader = s.vertexShader.replace("#include <common>", `#include <common>
-      attribute vec4 color; varying vec4 vC; varying vec3 vWp; varying vec2 vU; varying vec3 vWn; ${opts.fracture ? "attribute vec4 pivot; uniform vec4 shat; uniform vec3 kick; varying float vAge; mat3 spin(vec3 a,float t){ float c=cos(t),s=sin(t); vec3 k=a*(1.-c); return mat3(c+a.x*k.x,a.y*k.x+a.z*s,a.z*k.x-a.y*s,a.x*k.y-a.z*s,c+a.y*k.y,a.z*k.y+a.x*s,a.x*k.z+a.y*s,a.y*k.z-a.x*s,c+a.z*k.z); }" : ""}`)
+      attribute vec4 color; varying vec4 vC; varying vec3 vWp; varying vec2 vU; varying vec3 vWn; `)
       .replace("#include <beginnormal_vertex>", `#include <beginnormal_vertex>
-      ${opts.fracture ? "float r1=fract(pivot.w*7.13),r2=fract(pivot.w*13.7),r3=fract(pivot.w*29.3); mat3 sp=spin(normalize(vec3(r1-.5,r2-.5,r3-.5)+.001),shat.x*(3.+r1*16.)*exp(-shat.x*.5)); objectNormal=sp*objectNormal;" : ""}`)
+      `)
       .replace("#include <begin_vertex>", `#include <begin_vertex>
-      ${opts.fracture ? `vAge=shat.x; vec3 vel=normalize(pivot.xyz-vec3(0.,.35,-1.0))*(2.5+r2*7.)+kick*(.35+.65*r3)+vec3(0.,2.+r1*6.,0.); float dr=(1.-exp(-shat.x*1.1))/1.1; vec3 off=vel*dr; off.y-=4.9*shat.x*shat.x; float fl=.04+r2*.12; float y=pivot.y+off.y; if(y<fl) off.y=fl-pivot.y+abs(sin(shat.x*7.+r1*6.))*.22*exp(-shat.x*1.6)*r3; float sc=1.-smoothstep(1.5+r1*.8,2.3+r1*.8,shat.x); transformed=pivot.xyz+sp*(position-pivot.xyz)*sc+off;` : ""}
+      
       vC=color; vU=uv; vec4 wq=vec4(transformed,1.);
       #ifdef USE_INSTANCING
         wq=instanceMatrix*wq;
       #endif
       vWp=(modelMatrix*wq).xyz;`);
     s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>
-      varying vec4 vC; varying vec3 vWp; varying vec2 vU; ${opts.fracture ? "varying float vAge;" : ""} ${airGLSL}
+      varying vec4 vC; varying vec3 vWp; varying vec2 vU;  ${airGLSL}
       uniform vec3 base[13]; uniform vec4 prop[13]; uniform float det[13]; uniform sampler2D tMetal,tCarbon,tSuit,tStone; uniform vec3 tint; uniform float heat,boost,glowMode,hot; vec4 mp; vec3 dt; int mi;`)
       .replace("#include <color_fragment>", `mi=int(floor(vC.g*16.)); mi=clamp(mi,0,12); mp=prop[mi]; vec3 bc=base[mi]; float dk=det[mi]; vec2 du=vU*mp.w*${kind === "bike" ? "1.0" : "1.6"};
         dt=vec3(.5,.5,.5); if(dk>3.5) dt=texture2D(tStone,du).rgb; else if(dk>2.5) dt=texture2D(tSuit,du).rgb; else if(dk>1.5) dt=texture2D(tCarbon,du).rgb; else if(dk>.5) dt=texture2D(tMetal,du).rgb;
@@ -60,7 +60,7 @@ export function surface(kind: "bike" | "arena", opts: { tint?: THREE.Color; glow
         else if(mi==6){ float fl=.75+.25*sin(time*11.+vU.x*40.)*sin(time*7.3+vU.y*23.); em=mix(tint,vec3(1.,.9,.75),.25+heat*.4)*(.35+heat*2.4+boost*1.6+hot*4.)*fl; }
         else if(mi==12) em=lampC*${kind === "arena" ? "2.6" : "2."};
         vec3 gl=glowAt(vWp,wn); ${kind === "arena" ? "gl+=lampC*vC.a*vC.a*2.6;" : ""} em+=diffuseColor.rgb*(1.-metalnessFactor*.72)*gl*(.35+.65*ao);
-        ${opts.fracture ? "em+=mix(tint,vec3(1.,.9,.7),.4)*(vC.b*3.+.25)*exp(-vAge*3.2)*1.15;" : ""}
+        
         totalEmissiveRadiance+=em;`)
       .replace("#include <lights_physical_fragment>", "#include <lights_physical_fragment>\n #ifdef USE_CLEARCOAT\n material.clearcoat*=mp.z*(1.-wear);\n #endif\n")
       .replace("#include <lights_fragment_maps>", `#include <lights_fragment_maps>
@@ -73,11 +73,4 @@ export function surface(kind: "bike" | "arena", opts: { tint?: THREE.Color; glow
       .replace("#include <fog_fragment>", "vec3 fin=gl_FragColor.rgb; if(!(fin.r>=0.&&fin.g>=0.&&fin.b>=0.&&fin.r+fin.g+fin.b<1e5)) fin=diffuseColor.rgb*.05; fin*=min(1.,22./max(max(fin.r,fin.g),max(fin.b,1.))); gl_FragColor.rgb=air(fin,vWp,cameraPosition);");
   };
   return m;
-}
-/** Breaks a mesh into chunks: every triangle learns which fragment it belongs to. */
-export function fracture(g: THREE.BufferGeometry, size = 0.21) {
-  const n = g.index ? g.toNonIndexed() : g.clone(), p = n.attributes.position, piv = new Float32Array(p.count * 4), cells = new Map<string, { x: number; y: number; z: number; n: number; id: number }>(), key: string[] = [];
-  for (let i = 0; i < p.count; i += 3) { const x = (p.getX(i) + p.getX(i + 1) + p.getX(i + 2)) / 3, y = (p.getY(i) + p.getY(i + 1) + p.getY(i + 2)) / 3, z = (p.getZ(i) + p.getZ(i + 1) + p.getZ(i + 2)) / 3, w = Math.sin(x * 9 + z * 7) * 0.07, k = `${Math.floor((x + w) / size)},${Math.floor((y + w) / size)},${Math.floor((z - w) / (size * 1.5))}`; key.push(k); const c = cells.get(k) ?? { x: 0, y: 0, z: 0, n: 0, id: cells.size + 1 }; c.x += x; c.y += y; c.z += z; c.n++; cells.set(k, c); }
-  for (let i = 0; i < p.count; i++) { const c = cells.get(key[Math.floor(i / 3)])!; piv.set([c.x / c.n, c.y / c.n, c.z / c.n, c.id * 0.6180339], i * 4); }
-  n.setAttribute("pivot", new THREE.BufferAttribute(piv, 4)); return n;
 }

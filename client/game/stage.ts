@@ -79,6 +79,7 @@ export class Stage {
     const old = this.gl.getRenderTarget(); this.gl.setRenderTarget(this.glow); this.gl.setClearColor(0, 1); this.gl.clear(); if (this.lights) this.gl.render(this.lights, this.flat); this.gl.setRenderTarget(old);
     this.set.plain(true); this.floor.mirror(this.gl, this.scene, this.cam, this.unmirrored); this.set.view(this.cam.position); this.composer.render(dt);
   }
+  /** Direction of the main light. */ get sun(): THREE.Vector3 { return this.key.userData.dir; }
   dispose() { this.set?.dispose(); this.floor?.dispose(); this.env?.dispose(); this.composer?.dispose(); this.glow.dispose(); this.gl.dispose(); }
 }
 /** Fine dust that only shows where it catches light. */
