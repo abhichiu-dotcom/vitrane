@@ -3,12 +3,14 @@
  * crossfaded and re-pitched by speed, load and lean; opponents and their walls sit around you in 3D. Everything
  * runs into one limiter, and big moments push the rest of the mix down instead of piling on top of it.
  */
+import { bytes } from "../game/files.ts";
 import { PAD, Score } from "./score.ts";
 type Vol = { master: number; music: number; effects: number; ambience: number };
 type Loop = { src: AudioBufferSourceNode; g: GainNode };
-const base = (import.meta as unknown as { env: { BASE_URL: string } }).env.BASE_URL + "audio/";
+const fetched = (file: string) => bytes("audio/" + file, undefined, VER);
 /** Browsers keep these files for a day. Raise this when any of them changes. */ const VER = "?v=4";
 const first = ["tap", "over", "open", "close", "pick", "tick", "go", "enter", "amb_saltmirror"], rest = ["eng_low", "eng_mid", "eng_high", "core", "surge", "lean", "hum", "turbine", "roar", "wind", "sing", "crash0", "crash1", "crash2", "pierce0", "pierce1", "turn0", "turn1", "turn2", "ignite", "arm", "ready", "empty", "kill", "point", "award1", "award2", "award3", "reborn", "unguard", "round", "join", "found", "invite", "feat1", "feat2", "feat3", "level", "pass", "amb_colonnade", "amb_undertow"];
+/** One sound a browser can't make sense of mustn't hold up the others. */ const soon = <T,>(p: Promise<T>) => Promise.race([p, new Promise<never>((_, no) => setTimeout(() => no(new Error("slow")), 12000))]);
 const RIDE = ["eng_low", "eng_mid", "eng_high", "core", "surge", "lean", "turbine", "roar", "wind", "sing"];
 
 class Sound {
@@ -17,8 +19,8 @@ class Sound {
 
   /** Downloads can start before the first click; playing can't. */
   private list: Promise<Record<string, never>> | null = null;
-  preload() { this.list ??= fetch(base + "score.json" + VER).then((r) => r.json()).then((c) => { for (const k of ["menu", "lobby", "intro", "a"]) for (const f of c[k]?.files ?? []) this.get(f); return c; }); for (const n of [...first, ...rest]) this.get(n); }
-  private get(n: string) { let p = this.raw.get(n); if (!p) { p = fetch(base + (n.includes(".") ? n : n + ".mp3") + VER).then((r) => { if (!r.ok) throw new Error(n); return r.arrayBuffer(); }); p.catch(() => {}); this.raw.set(n, p); } return p; }
+  preload() { this.list ??= fetched("score.json").then((b) => JSON.parse(new TextDecoder().decode(b))).then((c) => { for (const k of ["menu", "lobby", "intro", "a"]) for (const f of c[k]?.files ?? []) this.get(f); return c; }); for (const n of [...first, ...rest]) this.get(n); }
+  private get(n: string) { let p = this.raw.get(n); if (!p) { p = fetched(n.includes(".") ? n : n + ".mp3").then((b) => b.buffer); p.catch(() => {}); this.raw.set(n, p); } return p; }
   wake() {
     if (this.ac) { if (this.ac.state === "suspended") void this.ac.resume(); return; }
     const ac = (this.ac = new AudioContext({ latencyHint: "interactive" })), lim = ac.createDynamicsCompressor(); lim.threshold.value = -9; lim.knee.value = 6; lim.ratio.value = 10; lim.attack.value = 0.003; lim.release.value = 0.16;
@@ -27,7 +29,7 @@ class Sound {
   }
   /** Menu sounds first, then the music in the order it will be needed, then the rest. */
   private async decode() {
-    const one = async (n: string) => { if (this.buf.has(n)) return; try { this.buf.set(n, await this.ac!.decodeAudioData((await this.get(n)).slice(0))); this.raw.set(n, Promise.reject(new Error("decoded")) as never); this.raw.get(n)!.catch(() => {}); } catch { return; } if (n.startsWith("amb")) this.air(); };
+    const one = async (n: string) => { if (this.buf.has(n)) return; try { this.buf.set(n, await soon(this.ac!.decodeAudioData((await this.get(n)).slice(0)))); this.raw.set(n, Promise.reject(new Error("decoded")) as never); this.raw.get(n)!.catch(() => {}); } catch { return; } if (n.startsWith("amb")) this.air(); };
     for (const n of first) await one(n); try { this.score!.cues = await this.list!; } catch { /* no music, but the game goes on */ } if (this.wants) this.wants(this.score!); const m = this.score!.files(); for (const n of m.slice(0, 1)) await one(n); await Promise.all([(async () => { for (const n of m.slice(1)) await one(n); })(), (async () => { for (const n of rest) await one(n); })()]);
   }
   /** Asks the conductor for something, now or once there is one. */
