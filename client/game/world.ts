@@ -50,7 +50,7 @@ export class World {
   }
   /** Gives a trail a place among the ones that are drawn. */
   private pane(trail: Trail, r: Racer) { const old = this.glass.find((g) => g.trail.id === trail.id); if (old) { old.trail = trail; return; } const used = new Set(this.glass.map((g) => g.slot)); let slot = 0; while (used.has(slot)) slot++; this.glass.push({ trail, r, slot, version: 0, fell: null, len: 0, gone: Number.isFinite(trail.gone) ? trail.gone : 0 }); }
-  score(rows: CardRow[]) { for (const [id, team, score, kills, deaths, assists, streak, bestStreak, rounds, left] of rows) this.cards.set(id, { id, team, score, kills, deaths, assists, streak, bestStreak, rounds, time: 0, awards: {}, left: !!left }); }
+  score(rows: CardRow[]) { for (const [id, team, score, kills, deaths, assists, streak, bestStreak, rounds, left] of rows) this.cards.set(id, { id, team, score, kills, deaths, assists, streak, bestStreak, rounds, time: 0, life: 0, awards: {}, left: !!left }); }
   /** Everyone still in the match, best first. The same order the server uses. */
   ranking() { return [...this.cards.values()].filter((c) => !c.left).sort((a, b) => (this.rules.timed ? 0 : b.rounds - a.rounds) || b.score - a.score || b.kills - a.kills || a.deaths - b.deaths || a.id - b.id); }
   side(t: number) { if (!this.rules.timed) return this.sides[t] ?? 0; let n = 0; for (const c of this.cards.values()) if (c.team === t) n += c.score; return n; }
