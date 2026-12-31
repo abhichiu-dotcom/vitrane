@@ -30,7 +30,7 @@ export type ToClient =
   | { t: "friends"; friends: { name: string; code: string; level: number; online: boolean }[] }
   | { t: "pong"; c: number }
   | { t: "left" }
-  | { t: "no"; why: string };
+  | { t: "no"; why: string; /** the same player went on in another tab. Said in words because hosts may not pass on a close code. */ moved?: true };
 
 export type ToServer =
   | { t: "hello"; token?: string; name: string; look: Look }
