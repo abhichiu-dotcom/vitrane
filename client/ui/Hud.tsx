@@ -19,7 +19,7 @@ export function Hud() {
       const w = game.world, v = game.view; if (!w || !v) return; n++;
       const me = w.me, show = me?.alive ? me : w.get(v.followId);
       if (heat.current && show) { const h = heat.current; h.style.setProperty("--h", String(show.heat / 100)); h.classList.toggle("ready", show.heat >= 55); h.classList.toggle("draft", show.drafting > 0.15); h.classList.toggle("boost", show.boost); }
-      if (speed.current && show) speed.current.textContent = String(Math.round((show.alive ? show.speed : 0) * 5));
+      if (speed.current && show) speed.current.textContent = String(Math.round((show.alive && w.started ? show.speed : 0) * 5));
       const t = Math.max(0, w.time); if (time.current && wide !== clock(t)) time.current.textContent = wide = clock(t);
       if (left.current) left.current.textContent = String(w.living.length);
       if (big.current) {
@@ -52,8 +52,8 @@ export function Hud() {
       <div className="names" ref={names} aria-hidden="true">{w.racers.map((r) => <span key={r.id} style={{ color: a.get(r.id)?.hex }}>{a.get(r.id)?.name}</span>)}</div>
       <div className="big" ref={big} aria-live="assertive" />
       <div className="dash">
-        <div className="furnace" ref={heat}><span className="tube"><i /><u /></span><small className="l">Heat</small><small className="r">Break ready</small></div>
         <div className="speed"><b ref={speed}>0</b><span>km/h</span></div>
+        <div className="furnace" ref={heat}><span className="tube"><i /><u /></span><small className="l">Heat</small><small className="r">Break</small></div>
       </div>
       {s.settings.map && <canvas className="map" ref={map} width={360} height={360} aria-hidden="true" />}
       <div className="info" ref={info} />
@@ -114,8 +114,8 @@ function Results() {
 function drawMap(c: HTMLCanvasElement) {
   const w = game.world!, g = c.getContext("2d")!, R = w.arena.half, k = 170 / R, X = (x: number) => 180 - x * k, Z = (z: number) => 180 - z * k, a = game.view!.actors; g.clearRect(0, 0, 360, 360);
   const ring = (h: number) => { const q = h * (w.arena.cut - 1); g.beginPath(); for (const [i, [x, z]] of [[h, q], [q, h], [-q, h], [-h, q], [-h, -q], [-q, -h], [q, -h], [h, -q]].entries()) i ? g.lineTo(X(x), Z(z)) : g.moveTo(X(x), Z(z)); g.closePath(); };
-  ring(R); g.fillStyle = "rgba(20,9,24,.55)"; g.fill(); ring(w.half); g.strokeStyle = w.half < R ? "#ff7a3c" : "rgba(255,233,214,.45)"; g.lineWidth = 2.5; g.stroke();
-  g.fillStyle = "rgba(255,233,214,.3)"; for (const b of w.arena.blocks) g.fillRect(X(b.x + b.w / 2), Z(b.z + b.d / 2), b.w * k, b.d * k);
+  ring(R); g.fillStyle = "rgba(8,11,15,.55)"; g.fill(); ring(w.half); g.strokeStyle = w.half < R ? "#ff5a36" : "rgba(225,235,245,.4)"; g.lineWidth = 2.5; g.stroke();
+  g.fillStyle = "rgba(225,235,245,.28)"; for (const b of w.arena.blocks) g.fillRect(X(b.x + b.w / 2), Z(b.z + b.d / 2), b.w * k, b.d * k);
   g.lineWidth = 2.6; for (const p of w.walls) { g.strokeStyle = a.get(p.owner)?.hex ?? "#fff"; g.globalAlpha = 0.85; g.beginPath(); g.moveTo(X(p.x1), Z(p.z1)); g.lineTo(X(p.x2), Z(p.z2)); g.stroke(); } g.globalAlpha = 1;
   for (const r of w.living) { const me = r === w.me; g.fillStyle = me ? "#fff" : a.get(r.id)?.hex ?? "#fff"; g.save(); g.translate(X(r.x), Z(r.z)); g.rotate(-(r.dir * Math.PI) / 2); g.beginPath(); const s = me ? 11 : 8; g.moveTo(0, -s); g.lineTo(s * 0.7, s * 0.7); g.lineTo(-s * 0.7, s * 0.7); g.fill(); g.restore(); }
 }

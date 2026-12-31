@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { arenas } from "../../shared/arenas.ts";
 import { bikes, cleanName, colors, glasses, glows, levelOf, ordinal, teamColors, teamNames, xpFor, type Look, type Profile } from "../../shared/progress.ts";
 import type { Options, Seat } from "../../shared/protocol.ts";
@@ -10,9 +10,11 @@ import { Hud } from "./Hud.tsx";
 export const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 export function App() {
-  const s = useGame();
+  const s = useGame(), hex = colors[s.profile.look.color].hex;
+  if (s.broken) return <div className="fatal"><h1>The game couldn't load</h1><p>Some of its files didn't arrive. Check your connection and reload the page.</p></div>;
+  if (s.loading !== null) return <div className="loading"><Mark /><h1>Vitrane</h1><span className="track"><i style={{ transform: `scaleX(${s.loading})` }} /></span></div>;
   return (
-    <>
+    <div className="ui" style={{ "--c": hex } as CSSProperties}>
       {s.playing ? <Hud /> : (
         <div className={`menu at-${s.screen}`}>
           {s.screen === "home" ? <Home /> : s.screen === "play" ? <Play /> : s.screen === "garage" ? <Garage /> : s.screen === "boards" ? <Boards /> : s.screen === "stats" ? <Stats /> : s.screen === "settings" ? <Page title="Settings"><SettingsForm /></Page> : s.screen === "help" ? <Help /> : <Lobby />}
@@ -21,12 +23,12 @@ export function App() {
       {!s.playing && s.screen !== "room" && <Chip />}
       {s.playing && s.conn === "down" && !game.isLocal && <div className="veil"><p className="big">Reconnecting</p><p>Your seat is held for 25 seconds.</p></div>}
       {s.notice && <div className="toast" role="status">{s.notice}</div>}
-    </>
+    </div>
   );
 }
 
 export const Mark = () => (
-  <svg className="mark" viewBox="0 0 92 64" aria-hidden="true"><path d="M2 4h24l12 34-9 22z" fill="#ff7a3c" /><path d="M30 4h12l5 20-6 11z" fill="#ffc58a" /><path d="M46 60 36 44l14-40h14z" fill="#ff4f8b" opacity=".92" /><path d="M68 4h22L62 60H50z" fill="#7a5cff" opacity=".9" /></svg>
+  <svg className="mark" viewBox="0 0 120 64" aria-hidden="true"><path d="M4 6h20l30 52H36z" /><path d="M116 6H96L58 58h20z" /><path className="hot" d="M60 6h5L56 50l-3-6z" /></svg>
 );
 
 function Chip() {
@@ -43,8 +45,8 @@ function Home() {
   const items: [Screen, string][] = [["garage", "Garage"], ["boards", "Leaderboards"], ["stats", "Your record"], ["help", "How to ride"], ["settings", "Settings"]];
   return (
     <main className="home">
-      <header><Mark /><h1>Vitrane</h1><p>Pour glass behind you. Be the last one riding.</p></header>
-      <button className="ride" onClick={() => game.go("play")}>Ride</button>
+      <header><Mark /><h1>Vitrane</h1></header>
+      <button className="ride" onClick={() => game.go("play")}>Ride<i /></button>
       <nav>{items.map(([k, t]) => <button key={k} onClick={() => game.go(k)}>{t}</button>)}</nav>
     </main>
   );
@@ -61,7 +63,7 @@ function OptionsForm({ o, set, disabled }: { o: Options; set: (p: Partial<Option
   return (
     <>
       <Seg label="Match" value={o.mode} options={[["ffa", "Free for all"], ["teams", "Two teams"]]} onChange={(mode) => set({ mode })} disabled={disabled} />
-      <div className="arenas" role="group" aria-label="Arena">{arenas.map((a) => <button key={a.id} disabled={disabled} aria-pressed={a.id === o.arena} onClick={() => { sound.tap(); set({ arena: a.id }); }} style={{ background: `linear-gradient(${a.sky.top}, ${a.sky.mid} 45%, ${a.sky.low} 62%, ${a.sky.floor} 63%)` }}><b>{a.name}</b><span>{a.line}</span></button>)}</div>
+      <div className="arenas" role="group" aria-label="Arena">{arenas.map((a) => <button key={a.id} disabled={disabled} aria-pressed={a.id === o.arena} onClick={() => { sound.tap(); set({ arena: a.id }); }} style={{ backgroundImage: `linear-gradient(rgba(6,8,11,.05), rgba(6,8,11,.82)), url(${import.meta.env.BASE_URL}sky/${a.id}_t.webp)` }}><b>{a.name}</b><span>{a.line}</span></button>)}</div>
       <Seg label="Computer riders" value={String(o.bots)} options={["0", "1", "3", "5", "7"].map((n) => [n, n])} onChange={(n) => set({ bots: Number(n) })} disabled={disabled} />
       <Seg label="How good they are" value={o.skill} options={[["easy", "Easy"], ["normal", "Normal"], ["hard", "Hard"]]} onChange={(skill) => set({ skill })} disabled={disabled} />
     </>
@@ -182,7 +184,7 @@ export function SettingsForm() {
   const check = (k: "names" | "map" | "fps", label: string) => <label className="check" key={k}><input type="checkbox" checked={s[k]} onChange={(e) => game.change({ [k]: e.target.checked })} />{label}</label>;
   return (
     <div className="settings">
-      <Seg label="Graphics" value={s.quality} options={[["auto", "Automatic"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]]} onChange={(quality) => game.change({ quality })} />
+      <Seg label="Graphics" value={s.quality} options={[["auto", "Automatic"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["ultra", "Ultra"]]} onChange={(quality) => game.change({ quality })} />
       {slide("master", "Volume")}{slide("effects", "Effects")}{slide("music", "Music")}{slide("shake", "Camera shake")}{slide("fov", "Field of view", 55, 85, 1)}
       <div className="checks">{check("names", "Names above riders")}{check("map", "Map")}{check("fps", "Frame rate and ping")}</div>
       <table className="keys"><caption>Controls</caption><tbody>{actions.map((a) => <tr key={a.id}><th>{a.label}</th>{[0, 1].map((i) => <td key={i}><button className={wait?.[0] === a.id && wait[1] === i ? "wait" : ""} onClick={() => setWait([a.id, i])}>{wait?.[0] === a.id && wait[1] === i ? "Press a key" : keyName(s.keys[a.id][i])}</button></td>)}</tr>)}</tbody></table>
