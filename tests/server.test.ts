@@ -2,6 +2,8 @@ import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import WebSocket from "ws";
+import { decode, encode } from "../shared/wire.ts";
+import { objection } from "../server/names.ts";
 import type { ToClient, ToServer } from "../shared/protocol.ts";
 
 const PORT = 8899;
@@ -12,9 +14,10 @@ before(async () => {
 });
 after(() => proc.kill());
 
+let ips = 0;
 class P {
   got: ToClient[] = []; ws: WebSocket; token = "";
-  constructor(public name: string, token?: string) { this.ws = new WebSocket(`ws://localhost:${PORT}/play`); this.ws.on("message", (d) => { const m = JSON.parse(String(d)); this.got.push(m); if (m.t === "hello" && m.token) this.token = m.token; }); this.ws.on("open", () => this.say({ t: "hello", name, token, look: { bike: 2, color: 9, glass: 3, glow: 2 } })); }
+  constructor(public name: string, token?: string, ip = `10.0.0.${++ips % 250}`, port = PORT) { this.ws = new WebSocket(`ws://localhost:${port}/play`, { headers: { "x-forwarded-for": ip } }); this.ws.on("message", (d, bin) => { const m = bin ? decode(d as Buffer) : JSON.parse(String(d)); this.got.push(m); if (m.t === "hello" && m.token) this.token = m.token; }); this.ws.on("open", () => this.say({ t: "hello", name, token, look: { bike: 2, color: 9, glass: 3, glow: 2 } })); }
   say(m: ToServer | object) { this.ws.send(JSON.stringify(m)); }
   async wait<T extends ToClient["t"]>(t: T, ok: (m: Extract<ToClient, { t: T }>) => boolean = () => true, ms = 9000) {
     const end = Date.now() + ms;
@@ -104,6 +107,49 @@ test("friends: search, request, invitation into a private room, and someone else
 test("asking for a match twice keeps the same seat", async () => { const a = new P("Twice"); await a.wait("hello"); a.say({ t: "play", mode: "classic", people: true }); const r = await a.wait("room"); assert.equal(r.people, true); a.say({ t: "play", mode: "classic", people: true }); a.say({ t: "play", mode: "any", people: true }); await new Promise((x) => setTimeout(x, 300)); assert.equal(a.last("room").code, r.code); assert.equal(a.last("room").seats.length, 1); a.ws.close(); });
 test("without its database the server still lets people play, and says that nothing is kept", async () => {
   const p2 = PORT + 1, proc = spawn(process.execPath, ["--import", "tsx", "server/index.ts"], { env: { ...process.env, PORT: String(p2), DATABASE_URL: "postgres://nobody:x@127.0.0.1:1/none" }, stdio: ["ignore", "pipe", "ignore"] }); await new Promise<void>((r) => proc.stdout!.on("data", (d) => String(d).includes("running") && r()));
-  const ws = new WebSocket(`ws://localhost:${p2}/play`), got: any[] = []; ws.on("message", (d) => got.push(JSON.parse(String(d)))); await new Promise((r) => ws.on("open", r)); ws.send(JSON.stringify({ t: "hello", name: "Cut off", look: {} })); const till = async (f: () => boolean) => { for (let i = 0; i < 500 && !f(); i++) await new Promise((r) => setTimeout(r, 20)); assert.ok(f()); };
-  await till(() => got.some((m) => m.t === "hello")); assert.equal(got.find((m) => m.t === "hello").saved, false); ws.send(JSON.stringify({ t: "account", op: "register", name: "Nope", key: key("a") })); await till(() => got.some((m) => m.t === "account" && m.why)); ws.send(JSON.stringify({ t: "create", opts: { bots: 2 } })); await till(() => got.some((m) => m.t === "room")); ws.send(JSON.stringify({ t: "start" })); await till(() => got.some((m) => m.t === "s")); ws.close(); proc.kill();
+  const ws = new WebSocket(`ws://localhost:${p2}/play`), got: any[] = []; ws.on("message", (d, bin) => got.push(bin ? decode(d as Buffer) : JSON.parse(String(d)))); await new Promise((r) => ws.on("open", r)); ws.send(JSON.stringify({ t: "hello", name: "Cut off", look: {} })); const till = async (f: () => boolean) => { for (let i = 0; i < 500 && !f(); i++) await new Promise((r) => setTimeout(r, 20)); assert.ok(f()); };
+  try { await till(() => got.some((m) => m.t === "hello")); assert.equal(got.find((m) => m.t === "hello").saved, false); ws.send(JSON.stringify({ t: "account", op: "register", name: "Nope", key: key("a") })); await till(() => got.some((m) => m.t === "account" && m.why)); ws.send(JSON.stringify({ t: "create", opts: { bots: 2 } })); await till(() => got.some((m) => m.t === "room")); ws.send(JSON.stringify({ t: "start" })); await till(() => got.some((m) => m.t === "s")); const h: any = await (await fetch(`http://localhost:${p2}/api/health`)).json(); assert.equal(h.database, "unreachable"); } finally { ws.close(); proc.kill(); }
+});
+
+test("packed positions come out as they went in, to within a few millimeters", () => {
+  const m = { t: "s" as const, k: 123456, h: 119.996, r: [[7, -123.456, 98.7654, 12.34567, -2.7182, 0.3333, 57.123, 88.12, 4321.987, -0.7, 9], [300, 0, 0, -7.5, 3.1, -1, 24, 0, 0, 1, 0]] as any, e: [["p", 7, 1.5, -2.2, 0.5, 10], ["b", 7], ["p", 7, 2, 3, 4, 11], ["o", 7, -1, "edge", 1, 2], ["s", 7, 9, 1, 2, 3], ["p", 7, 0, 0, 0, 1]] as any, x: 99 };
+  const b = encode(m), q = decode(b); assert.equal(q.k, m.k); assert.deepEqual(q.e, m.e); assert.equal(q.x, 99); assert.ok(b.length < JSON.stringify(m).length); q.r.forEach((r, i) => r.forEach((v, j) => assert.ok(Math.abs(v - m.r[i][j]) < 0.006, `${i},${j}: ${v} for ${m.r[i][j]}`)));
+  assert.equal(encode({ t: "s", k: 1, h: 100, r: m.r }).length, 9 + 48); assert.throws(() => decode(new Uint8Array([9, 9, 9, 9, 9, 9, 9, 9])));
+});
+
+test("pages: what exists is served safely, and nothing outside the folder is", async () => {
+  const at = `http://localhost:${PORT}`, get = (p: string, o?: RequestInit) => fetch(at + p, o); if ((await get("/")).status === 404) return; // not built
+  const home = await get("/"), html = await home.text(); assert.match(home.headers.get("content-security-policy")!, /default-src 'none'/); assert.equal(home.headers.get("x-content-type-options"), "nosniff"); assert.ok(!html.includes("__FILES__") && !html.includes("__SITE__")); assert.match(html, /Make everyone else hit it/);
+  assert.equal((await get("/", { method: "HEAD" })).status, 200); assert.equal((await get("/privacy")).status, 200); assert.equal((await get("/terms.html")).status, 200); assert.equal((await get("/nope/deeper")).status, 404); assert.equal((await get("/api/nope")).status, 404); assert.equal((await get("/", { method: "POST" })).status, 405);
+  for (const p of ["/..%2fpackage.json", "/%2e%2e/server/index.ts", "/..%2fdist-practice%2findex.html", "/%00", "/%zz"]) assert.ok([400, 404].includes((await get(p)).status), p);
+  const js = /assets\/index-[^"]+\.js/.exec(html)![0], a = await get("/" + js, { headers: { "accept-encoding": "br" } }); assert.equal(a.headers.get("content-encoding"), "br"); const tag = a.headers.get("etag")!; await a.arrayBuffer(); assert.equal((await get("/" + js, { headers: { "accept-encoding": "br", "if-none-match": tag } })).status, 304);
+});
+
+test("a visitor who leaves halfway through a download doesn't disturb anyone", async () => {
+  for (let i = 0; i < 30; i++) { const stop = new AbortController(), r = await fetch(`http://localhost:${PORT}/models/bike0.glb`, { signal: stop.signal }).catch(() => null); if (!r || r.status !== 200) return; stop.abort(); }
+  assert.equal((await (await fetch(`http://localhost:${PORT}/api/health`)).json() as any).ok, true);
+});
+
+test("names that insult, or pretend to run the game, are refused; ordinary ones aren't", async () => {
+  for (const n of ["Falcon", "Scunthorpe", "Nigeria", "Dickens", "Cassandra", "Shiitake", "Modern", "Chiu", "Rider 7"]) assert.equal(objection(n), "", n);
+  for (const n of ["Admin", "V1trane", "M.O.D"]) assert.equal(objection(n), "official", n); for (const n of ["fuuuck", "F.u.c.k", "5hit"]) assert.equal(objection(n), "rude", n);
+  const a = new P("Admin"); assert.match((await a.wait("hello")).profile.name, /^Rider \d+$/); a.say({ t: "account", op: "register", name: "Vitrane-Staff", key: "k".repeat(43) }); assert.match((await a.wait("account")).why!, /different name/); a.ws.close();
+});
+
+test("guessing room codes stops working after a while", async () => {
+  const a = new P("Guesser"); await a.wait("hello"); for (let i = 0; i < 27; i++) { a.say({ t: "join", code: "QQ" + "ABCDEFGHJKLMNPQRSTUVWXYZ"[i % 24] + "Q" }); await new Promise((r) => setTimeout(r, 90)); }
+  await a.wait("no", (m) => /Too many wrong codes/.test(m.why)); a.ws.close();
+});
+
+test("another website can't open a connection, and a flood is cut off", async () => {
+  const bad = new WebSocket(`ws://localhost:${PORT}/play`, { headers: { origin: "https://evil.example" } }); assert.equal(await new Promise((r) => { bad.on("open", () => r("open")); bad.on("error", () => r("refused")); }), "refused");
+  const own = new WebSocket(`ws://localhost:${PORT}/play`, { headers: { origin: `http://localhost:${PORT}` } }); assert.equal(await new Promise((r) => { own.on("open", () => r("open")); own.on("error", () => r("refused")); }), "open"); own.close();
+  const a = new P("Flood"); await a.wait("hello"); const closed = new Promise<number>((r) => a.ws.on("close", r)); for (let i = 0; i < 600; i++) a.ws.send('{"t":"ready","v":true}'); assert.equal(await closed, 1008);
+  const junk = new P("Junk"); await junk.wait("hello"); for (const x of ["", "{", "[]", "null", "7", '{"t":7}', '{"t":"in"}', '{"t":"in","s":1e999,"k":-1}', '{"t":"opts","opts":7}', '{"t":"friend","code":{},"do":[]}', '{"t":"account"}', '{"t":"play","mode":{}}', '{"t":"kick","seat":"x"}', '{"t":"profile","name":9,"look":"x"}']) junk.ws.send(x); junk.ws.send(Buffer.from([1, 2, 3])); junk.say({ t: "ping", c: 5 }); await junk.wait("pong"); junk.ws.close();
+});
+
+test("stopping the server saves matches that just ended, and tells people why", async () => {
+  const { mkdtempSync } = await import("node:fs"), file = mkdtempSync("/tmp/vit-") + "/v.db", port = 8897, run = async () => { const p = spawn(process.execPath, ["--import", "tsx", "server/index.ts"], { env: { ...process.env, PORT: String(port), DATABASE_FILE: file }, stdio: ["ignore", "pipe", "inherit"] }); await new Promise<void>((r) => p.stdout!.on("data", (d) => String(d).includes("running") && r())); return p; };
+  let p = await run(); const a = new P("Saver", undefined, "10.9.9.9", port); await a.wait("hello"); a.say({ t: "create", opts: { bots: 1, mode: "classic", rounds: 1 } }); await a.wait("room"); a.say({ t: "start" }); await a.wait("room", (m) => m.phase === "live"); const why = new Promise<string>((r) => a.ws.on("close", (c, w) => r(c + " " + w))); a.say({ t: "leave" }); await a.wait("left"); const done = new Promise((r) => p.on("exit", r)); p.kill("SIGTERM"); assert.equal(await why, "1012 restarting"); assert.equal(await done, 0);
+  p = await run(); const b = new P("x", a.token, "10.9.9.9", port); const h = await b.wait("hello"); assert.equal(h.profile.name, "Saver"); assert.equal(h.profile.matches, 1); assert.equal(h.profile.losses, 1); b.ws.close(); p.kill("SIGTERM"); await new Promise((r) => p.on("exit", r));
 });

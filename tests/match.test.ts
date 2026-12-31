@@ -112,3 +112,9 @@ test("waiting for real riders: nothing starts alone, no computer riders join, an
   const room = new Room("PPL", "public", { mode: "arcade" }); room.people = true; const a = room.add(fresh("A"), () => {}); for (let i = 0; i < 40 * TICK; i++) room.step(); assert.equal(room.phase, "lobby"); const b = room.add(fresh("B"), () => {}); until(room, () => room.phase === "live", 20); assert.equal(room.members.length, 2); assert.ok(room.members.every((m) => !m.bot)); room.leave(b); until(room, () => room.phase === "lobby", 60); for (let i = 0; i < 20 * TICK; i++) room.step(); assert.equal(room.phase, "lobby"); void a;
 });
 test("the host can send someone out of a private room, nobody else can", () => { const { room, m } = open({ mode: "arcade" }, 3); let out = 0; room.onKick = () => out++; room.handle(m[1], { t: "kick", seat: m[2].id }); assert.equal(room.humans.length, 3); room.handle(m[0], { t: "kick", seat: m[0].id }); assert.equal(room.humans.length, 3); room.handle(m[0], { t: "kick", seat: m[2].id }); assert.equal(room.humans.length, 2); assert.equal(out, 1); });
+
+test("someone who never touches the controls in a public match loses the seat; someone who does keeps it", () => {
+  const r = new Room("AAAA", "public", { mode: "classic" }), gone: string[] = []; r.onIdle = (m) => gone.push(m.profile.name); const a = r.add(fresh("Here"), () => {}), b = r.add(fresh("Away"), () => {}); let over = false;
+  for (let i = 0; i < 60 * 900 && !(over && r.phase !== "over"); i++) { if (i % 40 === 0) r.handle(a, { t: "in", k: 0, s: i % 80 ? 1 : -1, b: false, d: false }); r.step(); if (r.phase === "over") over = true; }
+  assert.ok(over); assert.deepEqual(gone, ["Away"]); assert.ok(r.humans.includes(a) && !r.humans.includes(b));
+});

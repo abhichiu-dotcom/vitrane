@@ -53,3 +53,13 @@ test("achievements are earned once, pay once, and open looks that nothing else o
   assert.equal(record(p, o({ won: true, place: 1, deaths: 0, kills: 6, bestStreak: 6 }), "2026-12-31").feats.length, 0); const q = fresh("Q"); assert.equal(record(q, o({ won: false, left: true, kills: 9 })).feats.length, 0, "walking out earns nothing"); assert.equal(q.xp, 0);
   const cheat = { bike: 2, color: 9, paint: 4, trail: 11, wheels: 99, glass: "3", glow: -1, fx: 4 }; assert.deepEqual(allowedLook(cheat, { xp: 0, feats: {} }), { bike: 0, color: 0, paint: 0, trail: 0, wheels: 0, glass: 0, glow: 0, fx: 0 }); assert.equal(allowedLook(cheat, { xp: xpFor(20), feats: { tenWins: "x" } }).paint, 4); assert.equal(owns({ xp: 1e6, feats: {} }, paints[3]), false); assert.ok(levelOf(p.xp) >= 2);
 });
+
+test("a backup holds everything and goes into an empty database only", async () => {
+  const a = openSqlite(":memory:"), x = await a.create(fresh("Ann")), y = await a.create(fresh("Bob")); await a.register(x.row, "Ann.B", "k".repeat(43)); await a.ask(x.row.id, y.row.id); x.row.profile.xp = 321; await a.finish(x.row, { id: "r1", day: "2026-12-31", mode: "arcade", points: 50, score: 900, kills: 3, deaths: 1, won: true });
+  const copy = JSON.parse(JSON.stringify(await a.dump())), b = openSqlite(":memory:"); assert.deepEqual(await b.restore(copy), { players: 2, sessions: 2, bonds: 1, results: 1 }); assert.equal((await b.byToken(x.token))!.profile.xp, 321); assert.ok(await b.login("ann.b", "k".repeat(43))); assert.equal((await b.bonds(y.row.id)).length, 1); assert.equal((await b.top("points", 5))[0].name, "Ann.B"); await assert.rejects(() => b.restore(copy), /already has players/);
+});
+
+test("the database itself refuses impossible values, and forgets a player completely", async () => {
+  const a = openSqlite(":memory:"), x = await a.create(fresh("Ann")), bad = { id: "r", day: "2026-12-31", mode: "arcade" as const, points: 5000, score: 1, kills: 1, deaths: 1, won: true }; await assert.rejects(() => a.finish(x.row, bad)); await assert.rejects(() => a.finish({ ...x.row, id: "nobody" }, { ...bad, points: 5 })); x.row.profile.xp = -5; await assert.rejects(() => a.save(x.row)); x.row.profile.xp = 5; await a.save(x.row);
+  await a.register(x.row, "Annie", "k".repeat(43)); for (let i = 0; i < 20; i++) await a.login("annie", "k".repeat(43)); assert.equal((await a.dump()).sessions.length, 12); await a.finish(x.row, { ...bad, points: 5 }); await a.finish(x.row, { ...bad, points: 5 }); assert.equal((await a.dump()).results.length, 1, "the same match counts once"); assert.ok(await a.erase(x.row, "k".repeat(43))); const left = await a.dump(); assert.deepEqual(Object.values(left).map((t) => t.length), [0, 0, 0, 0]);
+});
