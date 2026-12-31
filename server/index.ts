@@ -127,7 +127,7 @@ async function handle(c: Client, msg: ToServer) {
     if (row && [...clients].some((o) => o !== c && o.row?.id === row!.id)) { // the same player in a second tab
       const other = [...clients].find((o) => o !== c && o.row?.id === row!.id)!;
       row = other.row; if (other.room && other.member) { seats.set(row!.id, { room: other.room, member: other.member }); other.room.drop(other.member); }
-      other.room = null; other.member = null; send(other, { t: "no", why: "You opened the game in another tab, so this one stopped." }); other.ws.close(4001, "moved");
+      other.room = null; other.member = null; send(other, { t: "no", why: "You opened the game in another tab, so this one stopped.", moved: true }); other.ws.close(4001, "moved");
     }
     if (!row) { const p = fresh(cleanName(msg.name) || `Rider ${randomInt(100, 999)}`); p.look = allowedLook(msg.look, 1); ({ row, token } = await store.create(p)); }
     c.row = row;
