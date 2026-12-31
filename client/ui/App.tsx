@@ -11,8 +11,11 @@ export const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s
 
 export function App() {
   const s = useGame(), hex = colors[s.profile.look.color].hex;
+  useEffect(() => { // a quiet tick when the pointer reaches something you can press
+    let last: Element | null = null; const f = (e: PointerEvent) => { const b = e.pointerType === "mouse" && e.target instanceof Element ? e.target.closest("button:not(:disabled)") : null; if (b && b !== last && !b.closest(".touch")) sound.over(); last = b; }; addEventListener("pointerover", f); return () => removeEventListener("pointerover", f);
+  }, []);
   if (s.broken) return <div className="fatal"><h1>The game couldn't load</h1><p>Some of its files didn't arrive. Check your connection and reload the page.</p></div>;
-  if (s.loading !== null) return <div className="loading"><Mark /><h1>Vitrane</h1><span className="track"><i style={{ transform: `scaleX(${s.loading})` }} /></span></div>;
+  if (s.loading !== null) return <div className="loading"><Mark /><h1>Vitrane</h1><span className="track"><i style={{ transform: `scaleX(${s.loading})` }} /></span><p>{s.loading < 0.5 ? "Raising the arena" : s.loading < 0.95 ? "Rolling out the bikes" : "Lighting the lamps"}</p></div>;
   return (
     <div className="ui" style={{ "--c": hex } as CSSProperties}>
       {s.playing ? <Hud /> : (
@@ -180,12 +183,12 @@ export function SettingsForm() {
       } setWait(null);
     }; addEventListener("keydown", f, true); return () => removeEventListener("keydown", f, true);
   }, [wait, s.keys]);
-  const slide = (k: "master" | "music" | "effects" | "shake" | "fov", label: string, min = 0, max = 1, step = 0.05) => <label className="slide" key={k}><span>{label}</span><input type="range" min={min} max={max} step={step} value={s[k]} onChange={(e) => game.change({ [k]: Number(e.target.value) })} /><output>{k === "fov" ? s.fov : Math.round(s[k] * 100)}</output></label>;
+  const slide = (k: "master" | "music" | "effects" | "ambience" | "shake" | "fov", label: string, min = 0, max = 1, step = 0.05) => <label className="slide" key={k}><span>{label}</span><input type="range" min={min} max={max} step={step} value={s[k]} onChange={(e) => game.change({ [k]: Number(e.target.value) })} /><output>{k === "fov" ? s.fov : Math.round(s[k] * 100)}</output></label>;
   const check = (k: "names" | "map" | "fps", label: string) => <label className="check" key={k}><input type="checkbox" checked={s[k]} onChange={(e) => game.change({ [k]: e.target.checked })} />{label}</label>;
   return (
     <div className="settings">
       <Seg label="Graphics" value={s.quality} options={[["auto", "Automatic"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["ultra", "Ultra"]]} onChange={(quality) => game.change({ quality })} />
-      {slide("master", "Volume")}{slide("effects", "Effects")}{slide("music", "Music")}{slide("shake", "Camera shake")}{slide("fov", "Field of view", 55, 85, 1)}
+      {slide("master", "Volume")}{slide("music", "Music")}{slide("effects", "Sound effects")}{slide("ambience", "Ambience")}{slide("shake", "Camera shake")}{slide("fov", "Field of view", 55, 85, 1)}
       <div className="checks">{check("names", "Names above riders")}{check("map", "Map")}{check("fps", "Frame rate and ping")}</div>
       <table className="keys"><caption>Controls</caption><tbody>{actions.map((a) => <tr key={a.id}><th>{a.label}</th>{[0, 1].map((i) => <td key={i}><button className={wait?.[0] === a.id && wait[1] === i ? "wait" : ""} onClick={() => setWait([a.id, i])}>{wait?.[0] === a.id && wait[1] === i ? "Press a key" : keyName(s.keys[a.id][i])}</button></td>)}</tr>)}</tbody></table>
       <button className="soft" onClick={() => { sound.tap(); game.change({ keys: structuredClone(defaultKeys) }); }}>Reset controls</button>
@@ -198,11 +201,12 @@ function Help() {
   return (
     <Page title="How to ride">
       <dl className="help">
-        <div><dt>Stay off the glass</dt><dd>Your bike pours a wall behind it. Touch any wall, a pillar or the edge of the lake and you shatter. Turn with {key("left")} and {key("right")}.</dd></div>
-        <div><dt>Ride close for heat</dt><dd>Skim along a wall, anyone's wall, and you speed up while your furnace fills. The closer, the faster.</dd></div>
-        <div><dt>Spend heat to boost</dt><dd>Hold {key("boost")} to pull ahead and cut someone off. Hold {key("slow")} to brake for a tight gap.</dd></div>
-        <div><dt>Break through</dt><dd>With enough heat, press {key("break")} just before a wall to punch one hole in it. It costs over half your furnace.</dd></div>
-        <div><dt>Glass falls with its rider</dt><dd>When someone shatters, their whole wall comes down and the lake opens up. After 55 seconds the edge starts closing in.</dd></div>
+        <div><dt>Stay off the glass</dt><dd>Your bike pours a wall behind it. Touch any wall, a pillar or the rim and you shatter. Hold {key("left")} or {key("right")} to lean into a turn. The faster you go, the wider it gets, and the wall follows every curve you ride.</dd></div>
+        <div><dt>Ride close for heat</dt><dd>Skim along a wall, anyone's wall, and you speed up while your heat fills. The closer, the faster. Let go of the bars beside a wall and the bike straightens itself along it.</dd></div>
+        <div><dt>Spend heat to boost</dt><dd>Hold {key("boost")} to pull ahead and cut someone off. Hold {key("slow")} to brake: slower means tighter.</dd></div>
+        <div><dt>Break through</dt><dd>With enough heat, press {key("break")} just before a wall to punch one hole in it. It costs over half your heat.</dd></div>
+        <div><dt>Playing with a controller</dt><dd>Steer with the left stick, boost with the right trigger, brake with the left one. The bottom face button breaks through, and a shoulder button looks back.</dd></div>
+        <div><dt>Glass falls with its rider</dt><dd>When someone shatters, their whole wall comes down and the arena opens up. After 55 seconds the edge starts closing in.</dd></div>
       </dl>
     </Page>
   );

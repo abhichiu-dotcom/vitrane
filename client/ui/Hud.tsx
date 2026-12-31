@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { SHRINK } from "../../shared/config.ts";
 import { colors, ordinal, teamColors, teamNames, xpFor } from "../../shared/progress.ts";
 import { game, useGame } from "../game/game.ts";
@@ -27,7 +27,7 @@ export function Hud() {
         if (c !== lastCount) { big.current.textContent = c > 0 && c <= 3 ? String(c) : c === 0 && w.started && w.time < 3 ? "Ride" : ""; big.current.classList.remove("pop"); void big.current.offsetWidth; big.current.classList.add("pop"); if (c === 0 && w.started) goAt = w.now; if (w.started || c > 0) lastCount = c; }
         if (goAt && w.now - goAt > 0.9) { big.current.textContent = ""; goAt = 0; }
       }
-      if (warn.current) { const closing = w.half < w.arena.half - 0.1, soon = SHRINK.start - w.time; warn.current.textContent = closing ? (w.half > SHRINK.min + 0.1 ? "The lake is closing in" : "") : soon < 6 && soon > 0 && w.started ? `The edge moves in ${Math.ceil(soon)}` : ""; }
+      if (warn.current) { const closing = w.half < w.arena.half - 0.1, soon = SHRINK.start - w.time; warn.current.textContent = closing ? (w.half > SHRINK.min + 0.1 ? "The arena is closing in" : "") : soon < 6 && soon > 0 && w.started ? `The edge moves in ${Math.ceil(soon)}` : ""; }
       if (names.current) for (const r of w.racers) {
         const el = names.current.children[r.slot] as HTMLElement | undefined; if (!el) continue; const p = r.alive && r !== show && game.state.settings.names && w.started && !v.ended ? v.label(r) : null;
         if (!p || p.d > 130) el.style.opacity = "0"; else { el.style.opacity = String(Math.min(1, 1.4 - p.d / 110)); el.style.transform = `translate(${p.x * innerWidth}px, ${p.y * innerHeight}px) translate(-50%, -100%)`; }
@@ -51,9 +51,10 @@ export function Hud() {
       <ul className="feed">{s.feed.map((f) => <li key={f.key} className={f.text?.you || f.other?.you ? "mine" : ""}><b style={{ color: f.text?.hex }}>{f.text?.you ? "You" : f.text?.name}</b> {f.verb}{f.other && <> <b style={{ color: f.other.hex }}>{f.other.you ? "you" : f.other.name}</b></>}</li>)}</ul>
       <div className="names" ref={names} aria-hidden="true">{w.racers.map((r) => <span key={r.id} style={{ color: a.get(r.id)?.hex }}>{a.get(r.id)?.name}</span>)}</div>
       <div className="big" ref={big} aria-live="assertive" />
+      {s.call && !s.results && <div className="call" key={s.call.key} style={{ "--k": s.call.hex } as CSSProperties} role="status"><b>{s.call.big}</b><span>{s.call.small}</span></div>}
       <div className="dash">
         <div className="speed"><b ref={speed}>0</b><span>km/h</span></div>
-        <div className="furnace" ref={heat}><span className="tube"><i /><u /></span><small className="l">Heat</small><small className="r">Break</small></div>
+        <div className="furnace" ref={heat}><span className="tube">{Array.from({ length: 20 }, (_, i) => <i key={i} style={{ "--n": i / 20 } as CSSProperties} />)}</span><small className="l">Heat</small><small className="r">Break</small></div>
       </div>
       {s.settings.map && <canvas className="map" ref={map} width={360} height={360} aria-hidden="true" />}
       <div className="info" ref={info} />
@@ -70,14 +71,15 @@ export function Hud() {
 
 function Hints() {
   const { settings: { keys: k } } = useGame(), [i, set] = useState(0), key = (c: string[]) => <kbd>{keyName(c.find(Boolean) ?? "")}</kbd>;
-  useEffect(() => { const t = setInterval(() => set((x) => x + 1), 5200); return () => clearInterval(t); }, []);
-  const list = [<>{key(k.left)} and {key(k.right)} turn. Don't touch the glass.</>, <>Skim close to a wall to speed up and fill your heat.</>, <>Hold {key(k.boost)} to spend heat and boost.</>, <>When heat passes the mark, {key(k.break)} breaks through a wall.</>];
-  return i < list.length ? <p className="hint" key={i}>{list[i]}</p> : null;
+  useEffect(() => { const t = setInterval(() => game.world?.started && set((x) => x + 1), 5200); return () => clearInterval(t); }, []);
+  const list = [<>Hold {key(k.left)} or {key(k.right)} to lean into a turn. Don't touch the glass.</>, <>{key(k.slow)} slows you down for a tighter turn.</>, <>Skim close to a wall to speed up and fill your heat.</>, <>Hold {key(k.boost)} to spend heat and boost.</>, <>When heat passes the mark, {key(k.break)} breaks through a wall.</>];
+  if (!game.world?.started) return null;
+  return i >= 0 && i < list.length ? <p className="hint" key={i}>{list[i]}</p> : null;
 }
 
 function Touch() {
   const p = (a: "left" | "right" | "boost" | "break", label: string) => <button className={`t-${a}`} aria-label={label} onPointerDown={(e) => { e.preventDefault(); game.act(a, true); }} onPointerUp={() => game.act(a, false)} onPointerCancel={() => game.act(a, false)} onContextMenu={(e) => e.preventDefault()}>{a === "boost" ? "Boost" : a === "break" ? "Break" : ""}</button>;
-  return <div className="touch">{p("left", "Turn left")}{p("right", "Turn right")}{p("boost", "Boost")}{p("break", "Break through glass")}</div>;
+  return <div className="touch">{p("left", "Steer left")}{p("right", "Steer right")}{p("boost", "Boost")}{p("break", "Break through glass")}</div>;
 }
 
 function Pause() {
@@ -97,6 +99,7 @@ function Results() {
   const win = r.placings.find((p) => p.won), title = !win ? "Nobody left standing" : teams ? `${teamNames[r.winner]} wins` : me?.won ? "Last one riding" : `${win.name} wins`;
   const mine = room.seats.find((x) => x.id === room.you), humans = room.seats.filter((x) => !x.bot && !x.away), a = e ? xpFor(e.after) : 0, b = e ? xpFor(e.after + 1) : 1, secs = Math.max(0, Math.ceil((r.until - now) / 1000));
   return (
+    <><div className="crown" style={{ "--k": win ? game.view?.actors.get(win.id)?.hex ?? "#fff" : "#fff" } as CSSProperties} aria-hidden="true"><b>{title}</b></div>
     <div className="results">
       <div className="sheet">
         <h2>{title}</h2>
@@ -107,7 +110,7 @@ function Results() {
         <div className="row"><button className="go" autoFocus onClick={() => game.rematch(!mine?.ready)}>{game.isLocal ? "Ride again" : mine?.ready ? "Waiting for the others" : room.kind === "public" ? "Next match" : "Rematch"}</button><button className="soft" onClick={() => game.quit()}>Leave</button>
           {!game.isLocal && <span className="note">{room.kind === "public" ? `Next match in ${secs}` : `Back to the room in ${secs}`}{humans.length > 1 ? `. ${humans.filter((x) => x.ready).length} of ${humans.length} ready.` : ""}</span>}</div>
       </div>
-    </div>
+    </div></>
   );
 }
 
@@ -116,6 +119,7 @@ function drawMap(c: HTMLCanvasElement) {
   const ring = (h: number) => { const q = h * (w.arena.cut - 1); g.beginPath(); for (const [i, [x, z]] of [[h, q], [q, h], [-q, h], [-h, q], [-h, -q], [-q, -h], [q, -h], [h, -q]].entries()) i ? g.lineTo(X(x), Z(z)) : g.moveTo(X(x), Z(z)); g.closePath(); };
   ring(R); g.fillStyle = "rgba(8,11,15,.55)"; g.fill(); ring(w.half); g.strokeStyle = w.half < R ? "#ff5a36" : "rgba(225,235,245,.4)"; g.lineWidth = 2.5; g.stroke();
   g.fillStyle = "rgba(225,235,245,.28)"; for (const b of w.arena.blocks) g.fillRect(X(b.x + b.w / 2), Z(b.z + b.d / 2), b.w * k, b.d * k);
-  g.lineWidth = 2.6; for (const p of w.walls) { g.strokeStyle = a.get(p.owner)?.hex ?? "#fff"; g.globalAlpha = 0.85; g.beginPath(); g.moveTo(X(p.x1), Z(p.z1)); g.lineTo(X(p.x2), Z(p.z2)); g.stroke(); } g.globalAlpha = 1;
-  for (const r of w.living) { const me = r === w.me; g.fillStyle = me ? "#fff" : a.get(r.id)?.hex ?? "#fff"; g.save(); g.translate(X(r.x), Z(r.z)); g.rotate(-(r.dir * Math.PI) / 2); g.beginPath(); const s = me ? 11 : 8; g.moveTo(0, -s); g.lineTo(s * 0.7, s * 0.7); g.lineTo(-s * 0.7, s * 0.7); g.fill(); g.restore(); }
+  g.lineWidth = 2.6; g.lineJoin = "round"; g.globalAlpha = 0.85;
+  for (const r of w.living) { g.strokeStyle = a.get(r.id)?.hex ?? "#fff"; g.beginPath(); let on = false; for (const l of [r.trail.pts, r.tail]) for (const p of l) { const open = r.trail.cuts.some(([lo, hi]) => p[3] > lo && p[3] < hi); if (on && !open) g.lineTo(X(p[0]), Z(p[1])); else g.moveTo(X(p[0]), Z(p[1])); on = !open; } g.stroke(); } g.globalAlpha = 1;
+  for (const r of w.living) { const me = r === w.me; g.fillStyle = me ? "#fff" : a.get(r.id)?.hex ?? "#fff"; g.save(); g.translate(X(r.x), Z(r.z)); g.rotate(-r.yaw); g.beginPath(); const s = me ? 11 : 8; g.moveTo(0, -s); g.lineTo(s * 0.7, s * 0.7); g.lineTo(-s * 0.7, s * 0.7); g.fill(); g.restore(); }
 }
